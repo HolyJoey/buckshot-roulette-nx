@@ -5,8 +5,14 @@ out/
 dist/
 godot/
 third_party/
+deko-pkg/
+uam/
 *.log
 *.pck
 *.nro
+*.elf
+*.nacp
+*.ppm
 __pycache__/
-release_assets/icon.jpg
+# icons: the game's own icon is game art, never committed
+*.jpg
