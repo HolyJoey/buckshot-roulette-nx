@@ -4997,10 +4997,10 @@ index 0000000..48edabf
 +} // namespace dkgl
 diff --git a/platform/switch/dkgl/dkgl_internal.h b/platform/switch/dkgl/dkgl_internal.h
 new file mode 100644
-index 0000000..c300890
+index 0000000..1cac350
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_internal.h
-@@ -0,0 +1,395 @@
+@@ -0,0 +1,396 @@
 +/**************************************************************************/
 +/*  dkgl_internal.h                                                       */
 +/**************************************************************************/
@@ -5124,6 +5124,7 @@ index 0000000..c300890
 +	uint32_t sampler_id = 0;
 +	bool sampler_dirty = true;
 +	GLint swizzle[4] = { GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA };
++	bool legacy_swizzle = false; // swizzle set by a GLES 2 legacy format (LUMINANCE...), not by the application
 +	uint64_t used_serial = 0;
 +};
 +
@@ -7359,10 +7360,10 @@ index 0000000..e10d0e7
 +} // namespace dkgl
 diff --git a/platform/switch/dkgl/dkgl_textures.cpp b/platform/switch/dkgl/dkgl_textures.cpp
 new file mode 100644
-index 0000000..6b15973
+index 0000000..79e2579
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_textures.cpp
-@@ -0,0 +1,1478 @@
+@@ -0,0 +1,1483 @@
 +/**************************************************************************/
 +/*  dkgl_textures.cpp                                                     */
 +/**************************************************************************/
@@ -8074,11 +8075,16 @@ index 0000000..6b15973
 +		const GLint lum[4] = { GL_RED, GL_RED, GL_RED, GL_ONE };
 +		const GLint lum_alpha[4] = { GL_RED, GL_RED, GL_RED, GL_GREEN };
 +		const GLint alpha[4] = { GL_ZERO, GL_ZERO, GL_ZERO, GL_RED };
++		// The application's own swizzle (GL_TEXTURE_SWIZZLE_*) survives a new image, as in GL: Godot sets it before
++		// uploading (normal maps stored as DXT5 with X in alpha). Only the legacy formats bring their own, and that one
++		// goes again when the texture gets a regular format.
++		const bool is_legacy = legacy == GL_LUMINANCE || legacy == GL_LUMINANCE_ALPHA || legacy == GL_ALPHA;
 +		const GLint *sw = legacy == GL_LUMINANCE ? lum : legacy == GL_LUMINANCE_ALPHA ? lum_alpha : legacy == GL_ALPHA ? alpha : rgba;
-+		if (memcmp(t->swizzle, sw, sizeof(t->swizzle)) != 0) {
++		if ((is_legacy || t->legacy_swizzle) && memcmp(t->swizzle, sw, sizeof(t->swizzle)) != 0) {
 +			memcpy(t->swizzle, sw, sizeof(t->swizzle));
 +			t->sampler_dirty = true;
 +		}
++		t->legacy_swizzle = is_legacy;
 +	}
 +	const uint32_t layers = t->target == GL_TEXTURE_2D_ARRAY || t->target == GL_TEXTURE_3D ? uint32_t(std::max(1, d)) : 1;
 +	TexLevel &lv = pending_level(t, face, uint32_t(level));

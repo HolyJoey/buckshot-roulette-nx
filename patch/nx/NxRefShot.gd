@@ -10,6 +10,8 @@ var state := "menu"
 var t := 0.0
 var wait := 0
 var bathroom_done := false
+var logged_cam := false
+var bath_extra := 0
 
 func _ready():
 	out_dir = OS.get_environment("NX_REFSHOT_DIR")
@@ -19,6 +21,7 @@ func _ready():
 		set_process(false)
 		return
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	process_priority = 10000 # after the game's own scripts: its camera code would undo a fixed camera
 	var adapter := RenderingServer.get_video_adapter_name().to_lower()
 	tag = "deko" if adapter.contains("deko") else ("zink" if adapter.contains("zink") else adapter.get_slice(" ", 0))
 	print("[nx refshot] capturing as '%s' into %s" % [tag, out_dir])
@@ -148,6 +151,38 @@ func _close_ups():
 	state = "close_up"
 	wait = 45
 
+# "albedo": every mesh unlit with its own texture; "flat": every mesh light grey and lit; "": the game's materials again
+func _bath_materials(mode: String):
+	var cam := get_viewport().get_camera_3d()
+	for mi in get_tree().root.find_children("*", "MeshInstance3D", true, false):
+		if cam and cam.is_ancestor_of(mi):
+			continue # planes on the camera (blood splatter): replacing their material would cover the view
+		if not mi.has_meta("nx_override"):
+			mi.set_meta("nx_override", mi.material_override)
+		if mode == "":
+			mi.material_override = mi.get_meta("nx_override")
+			continue
+		var src: Material = mi.get_active_material(0) if mi.mesh and mi.mesh.get_surface_count() > 0 else null
+		var m := StandardMaterial3D.new()
+		if mode == "albedo":
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			if src is BaseMaterial3D:
+				m.albedo_texture = src.albedo_texture
+				m.albedo_color = src.albedo_color
+		else:
+			m.albedo_color = Color(0.7, 0.7, 0.7)
+			m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+		mi.material_override = m
+
+func _fix_bathroom_camera():
+	var cam := get_viewport().get_camera_3d()
+	if cam:
+		if not logged_cam:
+			logged_cam = true
+			print("[nx refshot] bathroom camera %s was at %s %s" % [cam.get_path(), cam.global_position, cam.global_rotation_degrees])
+		cam.global_position = Vector3(-171.6, 7.3, 6.4)
+		cam.global_rotation_degrees = Vector3(-7, -64, -1)
+
 func _save(name: String):
 	var path := out_dir.path_join("refshot_%s_%s.png" % [name, tag])
 	var err := get_viewport().get_texture().get_image().save_png(path)
@@ -175,12 +210,31 @@ func _process(delta):
 				state = "loading"
 		"loading":
 			if get_tree().current_scene and get_tree().current_scene.name == "main":
+				# the normal start (not the revival after a death in the player's save): the same scene as a fresh PC run
+				var rm = _node("RoundManager.gd")
+				if rm and rm.playerData:
+					rm.playerData.playerEnteringFromDeath = false
+					rm.playerData.enteringFromTrueDeath = false
 				state = "settle"
 				t = 0.0
 		"settle":
 			if t > 5.0 and not bathroom_done:
 				# the start of the game: the player in the bathroom (before the corridor moment below)
 				bathroom_done = true
+				# a fixed moment: the idle bathroom camera at its start, the start-of-game brightness fade-in finished
+				var im = _node("IntroManager.gd")
+				if im:
+					im.animator_camera.play("camera idle bathroom")
+					im.animator_camera.seek(0.0, true)
+					im.animator_camera.speed_scale = 0.0
+					if im.animator_pp.has_animation("brightness fade in"):
+						im.animator_pp.play("brightness fade in")
+						im.animator_pp.seek(im.animator_pp.current_animation_length, true)
+				# and a fixed camera: the player's start spot, looking at the sinks and the door (set every frame below: the
+				# game turns the camera toward the cursor), with the cursor in the middle of the screen
+				get_viewport().warp_mouse(get_viewport().get_visible_rect().size * 0.5)
+				_fix_bathroom_camera()
+				RenderingServer.frame_pre_draw.connect(_fix_bathroom_camera) # also right before drawing, after every script
 				get_tree().paused = true
 				state = "bathroom_shot"
 				wait = 60
@@ -193,11 +247,34 @@ func _process(delta):
 				state = "game_shot"
 				wait = 60
 		"bathroom_shot":
+			_fix_bathroom_camera()
 			wait -= 1
 			if wait == 0:
 				_save("bathroom")
-				get_tree().paused = false
-				state = "settle"
+				for l in get_tree().root.find_children("*", "Light3D", true, false):
+					var d: float = l.global_position.distance_to(Vector3(-171.6, 7.3, 6.4))
+					if d < 80.0:
+						print("[nx refshot] light %s d=%.0f visible=%s energy=%.2f indirect=%.2f shadow=%s range=%.1f color=%s" % [l.name, d, l.is_visible_in_tree(), l.light_energy, l.light_indirect_energy, l.shadow_enabled, l.get("omni_range") if l.get("omni_range") != null else -1.0, l.light_color])
+				# diagnosis frames: textures only (no lighting), then flat grey materials (lighting only)
+				bath_extra = 1
+				_bath_materials("albedo")
+				state = "bathroom_extra"
+				wait = 30
+		"bathroom_extra":
+			_fix_bathroom_camera()
+			wait -= 1
+			if wait == 0:
+				if bath_extra == 1:
+					_save("bathroom_albedo")
+					_bath_materials("flat")
+					bath_extra = 2
+					wait = 30
+				else:
+					_save("bathroom_flat")
+					_bath_materials("")
+					RenderingServer.frame_pre_draw.disconnect(_fix_bathroom_camera)
+					get_tree().paused = false
+					state = "settle"
 		"game_shot":
 			wait -= 1
 			if wait == 0:
