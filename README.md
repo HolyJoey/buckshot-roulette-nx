@@ -34,7 +34,21 @@ Defaults: **30 fps lock on**, 3D scale 100 %, low lighting quality on. The 30 lo
 You can turn the 30 lock off for higher frame rates; if you do, turn **dynamic resolution** on as well, so the
 3D resolution drops (down to 75 % by default) where the game gets heavy.
 
-Multiplayer needs Steam and is not available.
+## Multiplayer
+
+Online with other Switches, through codes (no Steam, no server):
+1. Host: MULTIPLAYER in the main menu, create a lobby, then COPY LOBBY ID shows your 18-digit code.
+2. Others: JOIN WITH PASTED ID and type that code.
+3. If someone cannot get in: they open + > ONLINE > Show my code, the host enters it there
+   (Host: let a player in with their code), and they join again.
+
+The host's router is asked to open the port automatically (UPnP); otherwise both routers are opened by sending to
+each other (hole punching). Very strict or shared connections (some mobile and fibre providers) cannot connect.
+Note: a code contains the host's internet address, so only share it with people you play with.
+
+## Status Monitor
+
+With SaltyNX installed, Status Monitor shows the game's frame rate.
 
 ## Building
 

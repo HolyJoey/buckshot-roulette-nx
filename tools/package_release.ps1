@@ -19,7 +19,7 @@ if (-not (Test-Path "$stage/switch/buckshot_roulette/buckshot_roulette.nro")) { 
 Copy-Item "$root/release_assets/build_pack.bat", "$root/release_assets/build_pack.sh" $stage
 Copy-Item "$root/tools/make_switch_pck.py", "$root/tools/pcklib.py" "$stage/pc/"
 Copy-Item "$root/patch/nx/*.gd" "$stage/pc/patch/nx/"
-Copy-Item "$root/patch/steam_stub/SteamStub.gd" "$stage/pc/patch/steam_stub/"
+Copy-Item "$root/patch/steam_stub/*.gd" "$stage/pc/patch/steam_stub/"
 Copy-Item "$root/README.md" $stage; New-Item -ItemType Directory -Force "$stage/docs" | Out-Null; Copy-Item "$root/docs/ADVANCED.md" "$stage/docs/"
 Copy-Item -Recurse "$root/LICENSES" $stage
 

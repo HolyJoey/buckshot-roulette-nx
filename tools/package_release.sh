@@ -18,7 +18,7 @@ cp "$ROOT/release_assets/build_pack.bat" "$ROOT/release_assets/build_pack.sh" "$
 chmod +x "$STAGE/build_pack.sh"
 cp "$ROOT/tools/make_switch_pck.py" "$ROOT/tools/pcklib.py" "$STAGE/pc/"
 cp "$ROOT"/patch/nx/*.gd "$STAGE/pc/patch/nx/"
-cp "$ROOT/patch/steam_stub/SteamStub.gd" "$STAGE/pc/patch/steam_stub/"
+cp "$ROOT"/patch/steam_stub/*.gd "$STAGE/pc/patch/steam_stub/"
 cp "$ROOT/README.md" "$STAGE/"
 cp "$ROOT/docs/ADVANCED.md" "$STAGE/docs/"
 cp -r "$ROOT/LICENSES" "$STAGE/"

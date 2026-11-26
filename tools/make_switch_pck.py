@@ -53,6 +53,11 @@ window/size/mode=3
 # swapped table lamp, hidden objects). The Switch engine renders like Forward+ instead (environment adjustments, a
 # linear-light 3D image, lamps that cast shadows on PC dimmed), so the game runs its normal (Vulkan) setup.
 SCRIPT_EDITS = {
+    # No clipboard on a Switch: "copy lobby ID" shows the lobby code in the game's message line instead.
+    "res://multiplayer/scripts/MP_LobbyManager.gd": [
+        (b'Console_Copypaste(tr("MP_UI LOBBY ID MESSAGE COPIED"))',
+         b'Console_Copypaste(str(GlobalSteam.LOBBY_ID)) # Switch port: show the code (make_switch_pck.py)'),
+    ],
     "res://scripts/PipelineManager.gd": [
         (b"GlobalVariables.using_gl = !is_instance_valid(RenderingServer.get_rendering_device())",
          b"GlobalVariables.using_gl = false # Switch port: rendered like Forward+ (see make_switch_pck.py)"),
@@ -65,7 +70,8 @@ def main():
         sys.exit(__doc__)
     src, dst = sys.argv[1], sys.argv[2]
     os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
-    extra = {"res://nx/SteamStub.gd": open(STUB, "rb").read()}
+    extra = {"res://nx/SteamStub.gd": open(STUB, "rb").read(),
+             "res://nx/SteamNet.gd": open(os.path.join(os.path.dirname(STUB), "SteamNet.gd"), "rb").read()}
     for p in sorted(glob.glob(os.path.join(PATCH, "nx", "*.gd"))):
         extra["res://nx/" + os.path.basename(p)] = open(p, "rb").read()
     extra["res://override.cfg"] = OVERRIDE

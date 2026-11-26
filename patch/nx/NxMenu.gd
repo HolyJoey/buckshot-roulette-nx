@@ -375,6 +375,7 @@ func _build_ui():
 	_build_sound_tab()
 	_build_cheats_tab()
 	_build_dev_tab()
+	_build_online_tab()
 	_build_footer(v)
 	_build_overlays()
 	_refresh()
@@ -525,6 +526,51 @@ func _run_bench():
 	await get_tree().process_frame
 	bench.run()
 
+# Multiplayer over codes (the Steam stand-in, res://nx/SteamNet.gd): the host's code comes from the game's own lobby
+# screen ("copy lobby ID" shows it). A player whose host cannot be reached reads their own code here, and the host
+# lets them in with it (their router then accepts the connection).
+var lbl_mycode: Label
+var lbl_mp_status: Label
+
+func _build_online_tab():
+	var o := _page("ONLINE")
+	var help := Label.new()
+	help.text = "Multiplayer: MULTIPLAYER in the main menu.\nHost: create a lobby, then COPY LOBBY ID shows your code.\nOthers: JOIN WITH PASTED ID and type that code."
+	help.modulate = Color(0.8, 0.8, 0.8)
+	o.add_child(help)
+	lbl_mycode = Label.new()
+	o.add_child(lbl_mycode)
+	first_focus[5] = _button(o, "Show my code", func():
+		var st = get_node_or_null("/root/Steam")
+		if st and st.has_method("nx_open"):
+			st.nx_open()
+		lbl_mp_status.text = "Looking up your internet address..."
+		await get_tree().create_timer(2.5, true, false, true).timeout
+		_refresh_online())
+	_button(o, "Host: let a player in with their code", func():
+		var st = get_node_or_null("/root/Steam")
+		var code := DisplayServer.clipboard_get().strip_edges()
+		if code.is_empty():
+			return
+		if st and st.has_method("nx_add_player_code") and code.length() == 18 and code.is_valid_int() and st.nx_add_player_code(int(code)):
+			lbl_mp_status.text = "Letting in %s for a minute: they can join now." % code
+		else:
+			lbl_mp_status.text = "That is not a valid code (18 digits).")
+	var note := Label.new()
+	note.text = "Only needed when a player cannot join: they tap Show my code,\nthe host enters it here, then they join again."
+	note.modulate = Color(0.7, 0.7, 0.7)
+	o.add_child(note)
+	lbl_mp_status = Label.new()
+	o.add_child(lbl_mp_status)
+	_refresh_online()
+
+func _refresh_online():
+	if lbl_mycode == null:
+		return
+	var st = get_node_or_null("/root/Steam")
+	var code: int = st.nx_my_code() if st and st.has_method("nx_my_code") else 0
+	lbl_mycode.text = "Your code: %s" % (str(code) if code > 0 else "(tap Show my code)")
+
 func _build_footer(v: VBoxContainer):
 	var foot := HBoxContainer.new()
 	lbl_info = Label.new()
@@ -569,6 +615,7 @@ func _toggle_menu():
 		was_paused = tree.paused
 		tree.paused = true
 		_refresh()
+		_refresh_online()
 		lbl_info.text = "D-pad: move   Left/Right: change slider   A: select   L/R: tab   %s: close" % _menu_btn()
 		panel.reset_size()
 		_relayout.call_deferred()

@@ -68,8 +68,6 @@ func _on_node_added(n: Node):
 			_collect_materials(n)
 		return
 	var sc = n.get_script()
-	if sc and sc.resource_path == "res://scripts/MenuManager.gd":
-		_hide_multiplayer.call_deferred(n)
 	if n is GeometryInstance3D:
 		_collect_materials(n)
 	if n is CanvasItem and n.material is ShaderMaterial and n.get_parent() is BackBufferCopy:
@@ -302,18 +300,6 @@ func _prune():
 
 # Multiplayer needs Steam, which the Switch does not have. The game would only show "no connection" (after clearing the
 # save file), and loading its lobby scene crashes on Switch, so the menu entry is hidden.
-func _hide_multiplayer(menu: Node):
-	if !is_instance_valid(menu) or !("buttons" in menu) or menu.buttons.size() <= 22 or menu.buttons[22] == null:
-		return
-	var b = menu.buttons[22]
-	var ctl = b.get_parent()
-	if ctl is CanvasItem:
-		ctl.visible = false
-	if b.ui is CanvasItem:
-		b.ui.visible = false
-	if verbose:
-		print("[nx] multiplayer menu entry hidden (", ctl.get_path() if ctl else "?", ")")
-
 func _process(delta):
 	_lights(delta)
 	_keep_filters_off(delta)

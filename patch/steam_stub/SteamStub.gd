@@ -1,7 +1,8 @@
 extends Node
-## Offline stand-in for the GodotSteam singleton ("Steam") used by Buckshot Roulette.
+## Stand-in for the GodotSteam singleton ("Steam") used by Buckshot Roulette.
 ## Registered as the autoload "Steam" so the game's scripts compile and run without Steam.
-## Everything reports "offline": no lobbies, no leaderboards, achievements are no-ops.
+## Leaderboards and achievements are no-ops. Multiplayer lobbies and P2P messages run over SteamNet.gd (UDP between
+## the players, codes instead of Steam lobby IDs); the game's own multiplayer code is unchanged.
 
 signal avatar_loaded(avatar_id, size, data)
 signal join_requested(lobby_id, steam_id)
@@ -45,14 +46,83 @@ const LOBBY_TYPE_PUBLIC = 2
 const P2P_SEND_UNRELIABLE = 0
 const P2P_SEND_RELIABLE = 2
 
+
+var net: RefCounted
+var my_id := 0
+var my_name := ""
+var lobby_id := 0
+
+const LOBBY_DISTANCE_FILTER_CLOSE = 0
+const LOBBY_DISTANCE_FILTER_DEFAULT = 1
+const LOBBY_DISTANCE_FILTER_FAR = 2
+const LOBBY_DISTANCE_FILTER_WORLDWIDE = 3
+
+# In _init, not _ready: the game's own Steam script (autoload GlobalSteam) reads the id and name in its _ready, which
+# runs before this autoload's.
+func _init() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	# a stable player id (Steam IDs are 64-bit; any unique positive number works for the game)
+	var cfg := ConfigFile.new()
+	var path := "user://nx_multiplayer.cfg"
+	if cfg.load(path) == OK:
+		my_id = int(cfg.get_value("mp", "id", 0))
+		my_name = String(cfg.get_value("mp", "name", ""))
+	if my_id <= 0:
+		randomize()
+		my_id = (randi() & 0x3FFFFFFF) * 1000003 + (randi() & 0xFFFFF) + 1
+		cfg.set_value("mp", "id", my_id)
+	if my_name == "":
+		my_name = "Player %04d" % (my_id % 10000)
+		cfg.set_value("mp", "name", my_name)
+	cfg.save(path)
+	net = load("res://nx/SteamNet.gd").new(my_id, my_name)
+	net.lobby_ready.connect(_on_lobby_ready)
+	net.join_result.connect(_on_join_result)
+	net.member_entered.connect(_on_member_entered)
+	net.member_left.connect(_on_member_left)
+
+func _ready() -> void:
+	pass
+
+func _process(_delta: float) -> void:
+	net.poll()
+
+func _on_lobby_ready(code: int) -> void:
+	lobby_id = code
+	lobby_created.emit(1, code)
+	lobby_joined.emit(code, 0, false, CHAT_ROOM_ENTER_RESPONSE_SUCCESS)
+
+func _on_join_result(code: int, ok: bool) -> void:
+	if ok:
+		lobby_id = code
+	lobby_joined.emit(code, 0, false, CHAT_ROOM_ENTER_RESPONSE_SUCCESS if ok else CHAT_ROOM_ENTER_RESPONSE_DOESNT_EXIST)
+
+func _on_member_entered(id: int) -> void:
+	if lobby_id != 0:
+		lobby_chat_update.emit(lobby_id, id, id, CHAT_MEMBER_STATE_CHANGE_ENTERED)
+
+func _on_member_left(id: int) -> void:
+	if lobby_id != 0:
+		lobby_chat_update.emit(lobby_id, id, id, CHAT_MEMBER_STATE_CHANGE_LEFT)
+
+# The Switch port's menu: this player's own code (for a host whose router needs it) and letting a player in by code.
+func nx_my_code() -> int:
+	return net.my_code()
+
+func nx_add_player_code(code: int) -> bool:
+	return net.add_punch_target(code)
+
+func nx_open() -> void:
+	net.open()
+
 func steamInit(_retrieve_stats := true, _app_id := 0, _embed_callbacks := false) -> Dictionary:
-	return {"status": 20, "verbal": "Steam not available (offline stub)"}
+	return {"status": 1, "verbal": "Steam stand-in (multiplayer over codes)"}
 
 func run_callbacks() -> void: pass
-func loggedOn() -> bool: return false
-func getSteamID() -> int: return 0
-func getPersonaName() -> String: return "Player"
-func getFriendPersonaName(_id = 0) -> String: return "Player"
+func loggedOn() -> bool: return true
+func getSteamID() -> int: return my_id
+func getPersonaName() -> String: return my_name
+func getFriendPersonaName(id = 0) -> String: return my_name if id == my_id else net.name_of(id)
 func getPlayerAvatar(_size = 2, _id = 0) -> void: pass
 func isSteamRunningOnSteamDeck() -> bool: return false
 func activateGameOverlayInviteDialog(_lobby = 0) -> void: pass
@@ -67,24 +137,43 @@ func uploadLeaderboardScore(_score = 0, _keep_best = true, _details = PackedInt3
 func downloadLeaderboardEntries(_start = 0, _end = 0, _type = 0, _handle = 0) -> void: pass
 func getLeaderboardEntryCount(_handle = 0) -> int: return 0
 
-func createLobby(_type = 0, _max = 2) -> void: pass
-func joinLobby(_id = 0) -> void: pass
-func leaveLobby(_id = 0) -> void: pass
+func createLobby(_type = 0, _max = 2) -> void:
+	net.leave()
+	lobby_id = 0
+	net.host()
+
+func joinLobby(id = 0) -> void:
+	net.leave()
+	lobby_id = 0
+	if not net.join(int(id)):
+		call_deferred("emit_signal", "lobby_joined", int(id), 0, false, CHAT_ROOM_ENTER_RESPONSE_DOESNT_EXIST)
+
+func leaveLobby(_id = 0) -> void:
+	net.leave()
+	lobby_id = 0
 func requestLobbyList() -> void: call_deferred("emit_signal", "lobby_match_list", [])
 func addRequestLobbyListDistanceFilter(_f = 0) -> void: pass
 func addRequestLobbyListResultCountFilter(_c = 0) -> void: pass
-func getLobbyData(_id = 0, _key = "") -> String: return ""
-func setLobbyData(_id = 0, _key = "", _value = "") -> bool: return false
-func setLobbyJoinable(_id = 0, _j = true) -> bool: return false
-func setLobbyType(_id = 0, _t = 0) -> bool: return false
-func setLobbyMemberLimit(_id = 0, _l = 0) -> bool: return false
-func getLobbyOwner(_id = 0) -> int: return 0
-func getNumLobbyMembers(_id = 0) -> int: return 0
-func getLobbyMemberByIndex(_id = 0, _i = 0) -> int: return 0
+func getLobbyData(_id = 0, key = "") -> String: return String(net.lobby_data.get(key, ""))
+func setLobbyData(_id = 0, key = "", value = "") -> bool:
+	if not net.is_host:
+		return false
+	net.set_lobby_data(String(key), String(value))
+	return true
+func setLobbyJoinable(_id = 0, _j = true) -> bool: return true
+func setLobbyType(_id = 0, _t = 0) -> bool: return true
+func setLobbyMemberLimit(_id = 0, _l = 0) -> bool: return true
+func getLobbyOwner(_id = 0) -> int: return net.host_id
+func getNumLobbyMembers(_id = 0) -> int: return net.members.size()
+func getLobbyMemberByIndex(_id = 0, i = 0) -> int: return int(net.members[i].id) if i >= 0 and i < net.members.size() else 0
 
-func acceptP2PSessionWithUser(_id = 0) -> bool: return false
-func allowP2PPacketRelay(_a = true) -> bool: return false
+func acceptP2PSessionWithUser(_id = 0) -> bool: return true
+func allowP2PPacketRelay(_a = true) -> bool: return true
 func closeP2PSessionWithUser(_id = 0) -> bool: return true
-func getAvailableP2PPacketSize(_ch = 0) -> int: return 0
-func readP2PPacket(_size = 0, _ch = 0) -> Dictionary: return {}
-func sendP2PPacket(_id = 0, _data = PackedByteArray(), _type = 0, _ch = 0) -> bool: return false
+func getAvailableP2PPacketSize(_ch = 0) -> int: return net.next_size()
+func readP2PPacket(_size = 0, _ch = 0) -> Dictionary:
+	var m: Array = net.pop()
+	if m.is_empty():
+		return {}
+	return {"data": m[1], "steam_id_remote": m[0], "remote_steam_id": m[0], "size": m[1].size()}
+func sendP2PPacket(id = 0, data = PackedByteArray(), _type = 0, _ch = 0) -> bool: return net.send(int(id), data)

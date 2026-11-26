@@ -19,10 +19,13 @@ Switch build of Godot 4.1.1 that runs the game's own pack:
 - The 3D scene can render at a lower scale and is upscaled with a CAS sharpening pass; the UI stays sharp.
 - `tools/make_switch_pck.py` (run by `build_pack.bat` / `build_pack.sh`) copies the game pack out of the Windows or
   Linux Steam build and adds:
-  - `nx/SteamStub.gd`: an offline stand-in for the `Steam` singleton;
+  - `nx/SteamStub.gd`: a stand-in for the `Steam` singleton; multiplayer lobbies and P2P messages run over
+    `nx/SteamNet.gd` (UDP between the players: STUN for the internet address, UPnP, hole punching, reliable ordered
+    messages split into datagram-sized pieces, the host as hub; lobby codes = the host's address as 18 digits);
   - `nx/NxMenu.gd`: the port menu (+); it loads the scripts below;
   - `nx/NxCursor.gd`: draws the game's cursor;
-  - `nx/NxCompat.gd`: renderer workarounds (per-object fade, dark lights, merged screen filters, hidden multiplayer);
+  - `nx/NxCompat.gd`: renderer workarounds (per-object fade, dark lights, merged screen filters, per-room factors for
+    lamps that cast shadows on PC);
   - `nx/NxControls.gd`: the left stick works like the D-pad in the game's controller mode;
   - `nx/NxWarmup.gd`: the first-start shader warm-up;
   - `nx/NxPreload.gd`: background scene loading and the "Loading..." text;
@@ -73,12 +76,20 @@ L / R switch tabs, D-pad moves, A selects.
   left stick moves the selection like the D-pad (the game's own controller mode: D-pad / A / B / X / +),
   plus a controls overview.
 - **SOUND**: volume per audio bus.
+- **ONLINE**: this player's own multiplayer code, and "let a player in with their code" for a host whose router
+  does not open the port by itself.
 - **CHEATS**:
   - show the shells
   - spawn an item or fill your side
   - restore health, put the dealer down to 1
   - set the next shell, or make every shell live
   - game speed, double damage, handcuff the dealer
+
+## Status Monitor
+
+`platform/switch/nx_saltynx.cpp` publishes the frame rate in SaltyNX's shared memory in the format of SaltyNX's
+NX-FPS plugin (which cannot see this game: it hooks NVN/EGL/Vulkan presents, the port draws with deko3d). Without
+SaltyNX it does nothing.
 
 ## Shader warm-up
 
