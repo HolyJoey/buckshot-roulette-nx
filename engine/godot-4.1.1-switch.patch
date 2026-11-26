@@ -1011,7 +1011,7 @@ index 0000000..d707350
 +static inline void vsyslog(int, const char *, va_list) {}
 diff --git a/platform/switch/detect.py b/platform/switch/detect.py
 new file mode 100644
-index 0000000..2d1a128
+index 0000000..25d6481
 --- /dev/null
 +++ b/platform/switch/detect.py
 @@ -0,0 +1,139 @@
@@ -1046,8 +1046,8 @@ index 0000000..2d1a128
 +    from SCons.Variables import BoolVariable
 +
 +    return [
-+        BoolVariable("zink", "GL on nxvk's Zink (OpenGL over Vulkan); no = devkitPro's Mesa nouveau GL", True),
-+        BoolVariable("deko", "GL on dkgl (platform/switch/dkgl: the GLES3 subset Godot uses, on deko3d); needs zink=no", False),
++        BoolVariable("zink", "GL on nxvk's Zink (OpenGL over Vulkan; old renderer, needs deko=no)", False),
++        BoolVariable("deko", "GL on dkgl (platform/switch/dkgl: the GLES3 subset Godot uses, on deko3d); the default renderer", True),
 +    ]
 +
 +
@@ -1115,7 +1115,7 @@ index 0000000..2d1a128
 +        if env["deko"]:
 +            # dkgl: GL and EGL implemented on deko3d; shaders compiled at run time by uam (as a library).
 +            if env["zink"]:
-+                print("Switch: deko=yes needs zink=no")
++                print("Switch: zink=yes needs deko=no")
 +                sys.exit(255)
 +            here = os.path.dirname(os.path.abspath(__file__)).replace("\\", "/")
 +            pkg = os.environ.get("DKGL_PKG", here + "/../../../../deko-pkg").replace("\\", "/")
