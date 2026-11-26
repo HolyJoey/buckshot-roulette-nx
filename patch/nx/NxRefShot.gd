@@ -9,6 +9,7 @@ var tag := ""
 var state := "menu"
 var t := 0.0
 var wait := 0
+var bathroom_done := false
 
 func _ready():
 	out_dir = OS.get_environment("NX_REFSHOT_DIR")
@@ -177,7 +178,13 @@ func _process(delta):
 				state = "settle"
 				t = 0.0
 		"settle":
-			if t > 6.0:
+			if t > 5.0 and not bathroom_done:
+				# the start of the game: the player in the bathroom (before the corridor moment below)
+				bathroom_done = true
+				get_tree().paused = true
+				state = "bathroom_shot"
+				wait = 60
+			elif t > 6.0:
 				var ac: AnimationPlayer = _node("IntroManager.gd").animator_camera
 				ac.play("camera enter backroom")
 				ac.seek(2.29, true)
@@ -185,6 +192,12 @@ func _process(delta):
 				get_tree().paused = true
 				state = "game_shot"
 				wait = 60
+		"bathroom_shot":
+			wait -= 1
+			if wait == 0:
+				_save("bathroom")
+				get_tree().paused = false
+				state = "settle"
 		"game_shot":
 			wait -= 1
 			if wait == 0:

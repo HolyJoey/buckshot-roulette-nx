@@ -36,7 +36,7 @@ index d66e5f5..1e769b9 100644
  	GLES3::RenderTarget *rt = GLES3::TextureStorage::get_singleton()->get_render_target(p_render_target);
  
 diff --git a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_scene_gles3.cpp
-index e6e7dd6..63b7444 100644
+index e6e7dd6..c6a4935 100644
 --- a/drivers/gles3/rasterizer_scene_gles3.cpp
 +++ b/drivers/gles3/rasterizer_scene_gles3.cpp
 @@ -64,35 +64,142 @@ uint32_t RasterizerSceneGLES3::geometry_instance_get_pair_mask() {
@@ -213,17 +213,21 @@ index e6e7dd6..63b7444 100644
  			if (inst->omni_light_count) {
  				inst->omni_light_gl_cache.resize(inst->omni_light_count);
  				for (uint32_t j = 0; j < inst->omni_light_count; j++) {
-@@ -1679,6 +1789,9 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
+@@ -1679,6 +1789,13 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
  		if (p_render_data->camera_attributes.is_valid()) {
  			energy *= RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
  		}
 +		if (light_storage->light_has_shadow(base)) {
-+			energy *= nx_shadow_light_scale; // no shadows here: see nx_shadow_light_scale
++			// No shadows here: see nx_shadow_light_scale. A lamp can carry its own factor in its indirect energy, which
++			// this renderer does not use otherwise (the port's NxCompat.gd sets it per room: how much the lamp's shadows
++			// darken the room in Forward+).
++			const float own = light_storage->light_get_param(base, RS::LIGHT_PARAM_INDIRECT_ENERGY);
++			energy *= own != 1.0f ? own : nx_shadow_light_scale;
 +		}
  
  		light_data.color[0] = linear_col.r * energy;
  		light_data.color[1] = linear_col.g * energy;
-@@ -1715,10 +1828,158 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
+@@ -1715,10 +1832,158 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
  	glBindBuffer(GL_UNIFORM_BUFFER, 0);
  }
  
@@ -382,7 +386,7 @@ index e6e7dd6..63b7444 100644
  
  	Ref<RenderSceneBuffersGLES3> rb;
  	if (p_render_buffers.is_valid()) {
-@@ -1798,6 +2059,13 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1798,6 +2063,13 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  	Size2i screen_size;
  	screen_size.x = rb->width;
  	screen_size.y = rb->height;
@@ -396,7 +400,7 @@ index e6e7dd6..63b7444 100644
  
  	bool use_wireframe = get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_WIREFRAME;
  
-@@ -1806,7 +2074,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1806,7 +2078,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  		tonemap_ubo.exposure = environment_get_exposure(render_data.environment);
  		tonemap_ubo.white = environment_get_white(render_data.environment);
  		tonemap_ubo.tonemapper = int32_t(environment_get_tone_mapper(render_data.environment));
@@ -411,7 +415,7 @@ index e6e7dd6..63b7444 100644
  
  	if (scene_state.tonemap_buffer == 0) {
  		// Only create if using 3D
-@@ -1916,8 +2191,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1916,8 +2195,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  		}
  	}
  
@@ -428,7 +432,7 @@ index e6e7dd6..63b7444 100644
  
  	glCullFace(GL_BACK);
  	glEnable(GL_CULL_FACE);
-@@ -1980,7 +2261,21 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1980,7 +2265,21 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  	}
  
  	if (!keep_color) {
@@ -451,7 +455,7 @@ index e6e7dd6..63b7444 100644
  	}
  	RENDER_TIMESTAMP("Render Opaque Pass");
  	uint64_t spec_constant_base_flags = 0;
-@@ -2018,24 +2313,24 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -2018,24 +2317,24 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  
  	if (scene_state.used_screen_texture || scene_state.used_depth_texture) {
  		texture_storage->copy_scene_to_backbuffer(rt, scene_state.used_screen_texture, scene_state.used_depth_texture);
@@ -481,7 +485,7 @@ index e6e7dd6..63b7444 100644
  	}
  
  	RENDER_TIMESTAMP("Render 3D Transparent Pass");
-@@ -2051,6 +2346,46 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -2051,6 +2350,46 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  		glFrontFace(GL_CCW);
  	}
  
@@ -528,7 +532,7 @@ index e6e7dd6..63b7444 100644
  	if (rb.is_valid()) {
  		_render_buffers_debug_draw(rb, p_shadow_atlas, p_occluder_debug_tex);
  	}
-@@ -2660,6 +2995,11 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
+@@ -2660,6 +2999,11 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
  		global_defines += "\n#define MAX_LIGHT_DATA_STRUCTS " + itos(config->max_renderable_lights) + "\n";
  		global_defines += "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(MAX_DIRECTIONAL_LIGHTS) + "\n";
  		global_defines += "\n#define MAX_FORWARD_LIGHTS uint(" + itos(config->max_lights_per_object) + ")\n";
@@ -713,20 +717,6 @@ index 191d873..a05d2f4 100644
  
  #ifdef USE_BCS
  	color = apply_bcs(color, bcs);
-diff --git a/drivers/gles3/shaders/stdlib_inc.glsl b/drivers/gles3/shaders/stdlib_inc.glsl
-index 92bf2d8..21df81b 100644
---- a/drivers/gles3/shaders/stdlib_inc.glsl
-+++ b/drivers/gles3/shaders/stdlib_inc.glsl
-@@ -74,3 +74,9 @@ vec4 godot_unpackSnorm4x8(uint p) {
- #define unpackUnorm4x8 godot_unpackUnorm4x8
- #define packSnorm4x8 godot_packSnorm4x8
- #define unpackSnorm4x8 godot_unpackSnorm4x8
-+
-+// Switch port: SCREEN_TEXTURE reads return linear colours, as in Forward+ (servers/rendering/shader_compiler.cpp).
-+vec4 nx_screen_srgb_to_linear(vec4 c) {
-+	vec3 s = clamp(c.rgb, 0.0, 1.0);
-+	return vec4(s * (s * (s * 0.305306011 + 0.682171111) + 0.012522878), c.a);
-+}
 diff --git a/drivers/gles3/shaders/tonemap_inc.glsl b/drivers/gles3/shaders/tonemap_inc.glsl
 index f8f1276..bd403e9 100644
 --- a/drivers/gles3/shaders/tonemap_inc.glsl
@@ -9254,15 +9244,14 @@ index 0000000..fba444f
 +	return 0;
 +}
 diff --git a/servers/rendering/shader_compiler.cpp b/servers/rendering/shader_compiler.cpp
-index 1515ed3..57d5f7c 100644
+index 1515ed3..b346fe5 100644
 --- a/servers/rendering/shader_compiler.cpp
 +++ b/servers/rendering/shader_compiler.cpp
-@@ -1322,7 +1322,31 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
+@@ -1322,7 +1322,22 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
  							code += node_code;
  						}
  					}
 +#ifdef HORIZON_ENABLED
-+					bool nx_screen_read = false;
 +					// Switch (OpenGL renderer): read SCREEN_TEXTURE at mip 0. Implicit-LOD texture() lets the GPU pick a mip
 +					// from screen-space derivatives, which can be wrong in the 2x2 quads that straddle the two triangles of a
 +					// screen rect (a dotted line along the diagonal of every full-screen screen shader); mip 0 is also cheaper.
@@ -9273,19 +9262,11 @@ index 1515ed3..57d5f7c 100644
 +							if (code.begins_with("texture(")) { // this node's code starts with the call itself
 +								code = "textureLod(" + code.substr(8) + ", 0.0";
 +							}
-+							nx_screen_read = true;
 +						}
 +					}
 +#endif
  					code += ")";
-+#ifdef HORIZON_ENABLED
-+					if (nx_screen_read) {
-+						// Forward+ hands screen-reading shaders linear colours (it samples the screen copy through an sRGB view);
-+						// the Compatibility renderer hands them the stored sRGB values. Games tuned on Forward+ (contrast and
-+						// brightness filters) come out far too bright here unless the read is decoded the same way.
-+						code = "nx_screen_srgb_to_linear(" + code + ")";
-+					}
-+#endif
++
  					if (is_screen_texture && !texture_func_returns_data && actions.apply_luminance_multiplier) {
  						code = "(" + code + " * vec4(vec3(sc_luminance_multiplier), 1.0))";
  					}

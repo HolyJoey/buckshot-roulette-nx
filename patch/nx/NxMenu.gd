@@ -86,6 +86,8 @@ func _ready():
 		dynamic = false
 		dyn_min = 0.75
 	_load()
+	if OS.has_environment("NX_LOW_LIGHTING"): # test aid (PC reference renders)
+		low_lighting = OS.get_environment("NX_LOW_LIGHTING") == "1"
 	if ResourceLoader.exists("res://nx/NxControls.gd"):
 		controls = load("res://nx/NxControls.gd").new()
 		controls.name = "NxControls"
