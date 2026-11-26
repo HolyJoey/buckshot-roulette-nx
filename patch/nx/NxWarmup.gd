@@ -1,0 +1,392 @@
+extends CanvasLayer
+# Shader warm-up: on the first start (and after anything that changes the compiled shaders), draws every material of the
+# game once, off screen, behind a "Preparing shaders" screen. Godot (user://shader_cache) and Mesa/Zink
+# (sdmc:/switch/.mesa_shader_cache) keep what was compiled, so effects no longer hitch the first time they appear.
+#
+# Materials are found by reading the game's scenes as data (SceneState): no game script runs. Nested scenes and resources
+# that point at scenes (items) are followed. Each mesh surface is drawn with and without a light (the renderer compiles
+# separate variants), in an off-screen SubViewport using the game's own Environment (fog/tonemap variants).
+# Loaded by NxMenu.gd. Started only when the stored key differs (see _key()).
+
+signal finished
+
+const SCENES := ["res://scenes/menu.tscn", "res://scenes/main.tscn", "res://scenes/death.tscn", "res://scenes/heaven.tscn", "res://scenes/win.tscn"]
+const PER_FRAME := 64 # surfaces drawn per batch (8 x 8 grid, all inside the camera view)
+
+var vp: SubViewport
+var world_root: Node3D
+var cam: Camera3D
+var light: OmniLight3D
+var canvas_root: Node2D
+var lbl: Label
+var bar: ProgressBar
+
+var scenes := {} # path -> PackedScene read here; handed to NxPreload afterwards (no second read from the SD card)
+var surfaces: Array = [] # [Mesh, surface index, Material or null, Skin or null]
+var canvas_mats: Array = [] # ShaderMaterial for CanvasItems
+var particles: Array = [] # [process material, draw pass mesh, material_override or null]
+var envs: Array = [] # Environment, one per distinct shader-relevant setup (fog, sky)
+var env_idx := 0
+var env_node: WorldEnvironment
+var seen := {}
+var idx := 0
+var stage := 0
+var wait := 0
+var t0 := 0
+var root_disable_3d := false
+
+func _ready():
+	layer = 129 # above the Minus menu (127) and the cursor (128)
+	process_mode = Node.PROCESS_MODE_ALWAYS
+
+static func key(lights_per_object: int, low_lighting: bool) -> String:
+	# Anything that changes the compiled shaders: the engine binary (and with it Mesa/Zink), the light cap
+	# (a shader constant) and low lighting (another material variant).
+	var exe := OS.get_executable_path()
+	# "v1": bump only when the set of warmed shaders changes.
+	var key := "v1|%s|%d|%d|%d|%s" % [Engine.get_version_info().string, FileAccess.get_modified_time(exe), lights_per_object, int(low_lighting), exe.get_file()]
+	# deko3d build: its GL version names the shader binary version and compiler options (compiled shaders from another
+	# combination are not reused, so the warm-up has to run again)
+	if RenderingServer.get_video_adapter_name().contains("deko3d"):
+		key += "|" + RenderingServer.get_video_adapter_api_version()
+	return key
+
+func start():
+	_build_ui()
+	get_tree().paused = true
+	# Don't draw the menu's 3D scene behind this screen: on the first start its shaders would compile before the first
+	# frame can be shown (a long black screen). They are compiled by the warm-up instead, with progress.
+	root_disable_3d = get_tree().root.disable_3d
+	get_tree().root.disable_3d = true
+	t0 = Time.get_ticks_msec()
+	lbl.text = "Preparing shaders (first start only)..."
+
+# ---------------- collecting (data only) ----------------
+func _collect():
+	for i in SCENES.size():
+		# Loading a scene is the slow part here: show where we are, and let that frame draw first.
+		lbl.text = "Reading game scenes...  %d / %d" % [i + 1, SCENES.size()]
+		bar.max_value = SCENES.size()
+		bar.value = i
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if ResourceLoader.exists(SCENES[i]):
+			scenes[SCENES[i]] = load(SCENES[i])
+			_walk_value(scenes[SCENES[i]], 0)
+	# The merged screen filter (NxCompat) replaces the game's vignette shader in play: warm that one up too.
+	var compat = get_node_or_null("/root/NxMenu/NxCompat")
+	if compat and compat.merge_filters:
+		var sm := ShaderMaterial.new()
+		sm.shader = compat._merged()
+		sm.set_shader_parameter("nx_posterize", 1.0)
+		canvas_mats.append(sm)
+	print("[nx warmup] %d surfaces, %d canvas shaders, %d particle systems, %d environments in %d ms" % [surfaces.size(), canvas_mats.size(), particles.size(), envs.size(), Time.get_ticks_msec() - t0])
+
+func _walk_scene(ps: PackedScene, depth: int):
+	var st := ps.get_state()
+	for i in st.get_node_count():
+		_walk_node(st, i, depth)
+
+# One node of a scene (as data): what it draws (mesh surfaces, particles) and what it points at (nested scenes...).
+func _walk_node(st: SceneState, i: int, depth: int):
+	var inst := st.get_node_instance(i)
+	if inst:
+		_walk_value(inst, depth + 1)
+	var node := {"mesh": null, "skin": null, "material_override": null, "process_material": null,
+		"surface_overrides": {}, "draw_passes": []}
+	for p in st.get_node_property_count(i):
+		_walk_property(node, st.get_node_property_name(i, p), st.get_node_property_value(i, p), depth)
+	var mesh = node.mesh
+	if mesh is Mesh:
+		for s in mesh.get_surface_count():
+			var m: Material = node.material_override if node.material_override else node.surface_overrides.get(s, mesh.surface_get_material(s))
+			_add_surface(mesh, s, m, node.skin if node.skin is Skin else null)
+	if node.process_material:
+		for pm in node.draw_passes:
+			particles.append([node.process_material, pm, node.material_override])
+
+func _walk_property(node: Dictionary, pname: String, v, depth: int):
+	if pname in ["mesh", "skin", "material_override", "process_material"]:
+		node[pname] = v
+	elif pname.begins_with("surface_material_override/"):
+		node.surface_overrides[int(pname.get_slice("/", 1))] = v
+	elif pname.begins_with("draw_pass_") and v is Mesh:
+		node.draw_passes.append(v)
+		_walk_value(v, depth + 1) # its surfaces as ordinary meshes too
+	elif pname == "material" and v is ShaderMaterial:
+		if !_seen(v):
+			canvas_mats.append(v) # CanvasItem material (3D nodes use material_override)
+	elif pname == "environment" and v is Environment:
+		if !_seen(v):
+			_add_env(v)
+	else:
+		_walk_value(v, depth + 1)
+
+# The scene shader is specialized on fog and on the sky (radiance map): one pass per distinct combination is enough.
+func _add_env(e: Environment):
+	var k := "%d|%d" % [int(e.fog_enabled), int(e.background_mode == Environment.BG_SKY and e.sky != null)]
+	for o in envs:
+		if "%d|%d" % [int(o.fog_enabled), int(o.background_mode == Environment.BG_SKY and o.sky != null)] == k:
+			return
+	envs.append(e)
+
+func _seen(o: Object) -> bool:
+	var id := o.get_instance_id()
+	if seen.has(id):
+		return true
+	seen[id] = true
+	return false
+
+func _add_surface(mesh: Mesh, s: int, m: Material, skin: Skin = null):
+	var k := "%d:%d:%d:%d" % [mesh.get_instance_id(), s, m.get_instance_id() if m else 0, int(skin != null)]
+	if !seen.has(k):
+		seen[k] = true
+		surfaces.append([mesh, s, m, skin])
+
+# Follows scenes, arrays and script resources (e.g. the item definitions that point at item scenes).
+func _walk_value(v, depth: int):
+	if depth > 12 or v == null:
+		return
+	if v is PackedScene:
+		if !_seen(v):
+			_walk_scene(v, depth)
+	elif v is Array:
+		for e in v:
+			_walk_value(e, depth + 1)
+	elif v is Mesh:
+		if !_seen(v):
+			for s in v.get_surface_count():
+				_add_surface(v, s, v.surface_get_material(s))
+	elif v is Resource and v.get_script() != null and !_seen(v):
+		for p in v.get_property_list():
+			if p.usage & PROPERTY_USAGE_SCRIPT_VARIABLE:
+				_walk_value(v.get(p.name), depth + 1)
+
+# ---------------- drawing ----------------
+func _build_world():
+	vp = SubViewport.new()
+	vp.size = Vector2i(960, 540)
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vp.own_world_3d = true
+	add_child(vp)
+	world_root = Node3D.new()
+	vp.add_child(world_root)
+	cam = Camera3D.new()
+	cam.position = Vector3(0, 0, 4)
+	world_root.add_child(cam)
+	cam.current = true
+	light = OmniLight3D.new()
+	light.position = Vector3(0, 1, 3)
+	light.omni_range = 20.0
+	world_root.add_child(light)
+	canvas_root = Node2D.new()
+	vp.add_child(canvas_root)
+
+func _clear_batch():
+	for c in world_root.get_children():
+		if c != cam and c != light and !(c is WorldEnvironment):
+			c.queue_free()
+	for c in canvas_root.get_children():
+		c.queue_free()
+
+# An 8 x 8 grid of small objects in front of the camera (z = 4, 75 degree fov: about +-3 units visible),
+# all inside the light's range. Objects outside the view would be culled and so never compiled.
+func _place(n: Node3D, i: int):
+	n.position = Vector3((i % 8) * 0.7 - 2.45, (i / 8) * 0.7 - 2.45, 0)
+	world_root.add_child(n)
+
+func _draw_surfaces(from: int, to: int):
+	for i in range(from, to):
+		var e = surfaces[i]
+		var mi := MeshInstance3D.new()
+		mi.mesh = e[0]
+		var aabb: AABB = e[0].get_aabb()
+		var sc: float = 0.5 / max(aabb.get_longest_axis_size(), 0.001)
+		mi.scale = Vector3.ONE * sc
+		for s in e[0].get_surface_count():
+			if s != e[1]:
+				mi.set_surface_override_material(s, _invisible())
+		if e[2]:
+			mi.set_surface_override_material(e[1], e[2])
+		if e[3]:
+			# Skinned (the dealer, hands...): the GPU skinning shader has its own variants. A stand-in skeleton with
+			# one identity bone per bind is enough to run it.
+			var sk := Skeleton3D.new()
+			var skin_res: Skin = e[3]
+			for b in skin_res.get_bind_count():
+				var bn: String = skin_res.get_bind_name(b)
+				sk.add_bone(bn if bn != "" else "b%d" % b)
+			_place(sk, i - from)
+			sk.add_child(mi)
+			mi.skin = skin_res
+			mi.skeleton = NodePath("..")
+			continue
+		_place(mi, i - from)
+
+var invisible_mat: StandardMaterial3D
+func _invisible() -> Material:
+	# Other surfaces of the same mesh are drawn with a cheap shared material (they get their own entry anyway).
+	if invisible_mat == null:
+		invisible_mat = StandardMaterial3D.new()
+		invisible_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	return invisible_mat
+
+func _draw_particles(from: int, to: int):
+	for i in range(from, to):
+		var gp := GPUParticles3D.new()
+		gp.process_material = particles[i][0]
+		gp.draw_pass_1 = particles[i][1]
+		if particles[i][2]:
+			gp.material_override = particles[i][2]
+		gp.amount = 4
+		gp.emitting = true
+		_place(gp, i - from)
+
+func _draw_canvas(from: int, to: int):
+	for i in range(from, to):
+		var bbc := BackBufferCopy.new()
+		bbc.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+		canvas_root.add_child(bbc)
+		var r := ColorRect.new()
+		# 13 x 5 grid of 64 px rects inside the 960 x 540 view (off-screen items would be culled, never compiled).
+		var k := i - from
+		r.size = Vector2(64, 64)
+		r.position = Vector2((k % 13) * 72, (k / 13) * 72)
+		r.material = canvas_mats[i]
+		bbc.add_child(r)
+
+enum Stage { IDLE, NEXT_ENV, LIT, UNLIT, PARTICLES, CANVAS, DONE }
+
+func _process(_delta):
+	if stage == Stage.IDLE:
+		return
+	if wait > 0:
+		wait -= 1
+		return
+	var done := -1 # items finished so far; -1: no batch drawn this frame
+	match stage:
+		Stage.NEXT_ENV:
+			_next_env()
+		Stage.LIT, Stage.UNLIT:
+			done = _surface_batch()
+		Stage.PARTICLES:
+			done = _particle_batch()
+		Stage.CANVAS:
+			done = _canvas_batch()
+		Stage.DONE:
+			_finish()
+	if done < 0:
+		return
+	wait = 1 # let the batch render (and compile) before replacing it
+	var total := _total()
+	bar.max_value = max(total, 1)
+	bar.value = done
+	lbl.text = "Preparing shaders (first start only)...  %d / %d" % [done, total]
+
+# Per environment setup (fog/sky variants of the scene shader) every surface is drawn with and without the light.
+func _total() -> int:
+	return surfaces.size() * max(envs.size(), 1) * 2 + particles.size() + canvas_mats.size()
+
+func _next_env():
+	if env_node:
+		env_node.queue_free()
+		env_node = null
+	if env_idx < envs.size():
+		env_node = WorldEnvironment.new()
+		env_node.environment = envs[env_idx]
+		world_root.add_child(env_node)
+	stage = Stage.LIT
+	idx = 0
+
+func _surface_batch() -> int:
+	light.visible = stage == Stage.LIT
+	_clear_batch()
+	var to: int = min(idx + PER_FRAME, surfaces.size())
+	_draw_surfaces(idx, to)
+	idx = to
+	var done := idx + surfaces.size() * (env_idx * 2 + (1 if stage == Stage.UNLIT else 0))
+	if idx < surfaces.size():
+		return done
+	idx = 0
+	if stage == Stage.LIT:
+		stage = Stage.UNLIT
+	elif env_idx + 1 < envs.size():
+		env_idx += 1
+		stage = Stage.NEXT_ENV
+		wait = 2
+		return -1
+	else:
+		stage = Stage.PARTICLES
+	return done
+
+func _particle_batch() -> int:
+	light.visible = true # particles in the game are lit too
+	_clear_batch()
+	var to: int = min(idx + PER_FRAME, particles.size())
+	_draw_particles(idx, to)
+	idx = to
+	if idx >= particles.size():
+		stage = Stage.CANVAS
+		idx = 0
+		return surfaces.size() * max(envs.size(), 1) * 2 + particles.size()
+	return surfaces.size() * max(envs.size(), 1) * 2 + idx
+
+func _canvas_batch() -> int:
+	_clear_batch()
+	var to: int = min(idx + PER_FRAME, canvas_mats.size())
+	_draw_canvas(idx, to)
+	idx = to
+	if idx >= canvas_mats.size():
+		stage = Stage.DONE
+	return _total() - canvas_mats.size() + idx
+
+func begin():
+	# Called the frame after the UI is up, so the screen shows before the collection.
+	await _collect()
+	_build_world()
+	stage = Stage.NEXT_ENV
+
+func _finish():
+	print("[nx warmup] done in %.1f s" % ((Time.get_ticks_msec() - t0) / 1000.0))
+	stage = Stage.IDLE
+	get_tree().root.disable_3d = root_disable_3d
+	get_tree().paused = false
+	finished.emit()
+	queue_free()
+
+func _build_ui():
+	# Full-screen black panel with a centered column; anchored so it fits any window/stretch size.
+	var bg := ColorRect.new()
+	bg.color = Color.BLACK
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.add_child(center)
+	var box := VBoxContainer.new()
+	box.custom_minimum_size = Vector2(480, 0)
+	box.add_theme_constant_override("separation", 10)
+	center.add_child(box)
+	lbl = Label.new()
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(lbl)
+	bar = ProgressBar.new()
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(0, 14)
+	# Explicit colours: the theme's dark bar disappears on a black (OLED) screen.
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color(0.13, 0.13, 0.13)
+	track.border_color = Color(0.55, 0.55, 0.55)
+	track.set_border_width_all(1)
+	track.set_corner_radius_all(3)
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(0.9, 0.9, 0.9)
+	fill.set_corner_radius_all(3)
+	bar.add_theme_stylebox_override("background", track)
+	bar.add_theme_stylebox_override("fill", fill)
+	box.add_child(bar)
+	var note := Label.new()
+	note.text = "Only on the first start: this avoids stutters later in the game."
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	note.modulate = Color(0.6, 0.6, 0.6)
+	box.add_child(note)

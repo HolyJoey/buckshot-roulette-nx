@@ -1,0 +1,311 @@
+diff --git a/mesa-imported/codegen/nv50_ir_target_gm107.cpp b/mesa-imported/codegen/nv50_ir_target_gm107.cpp
+index 50d0e80..4c30210 100644
+--- a/mesa-imported/codegen/nv50_ir_target_gm107.cpp
++++ b/mesa-imported/codegen/nv50_ir_target_gm107.cpp
+@@ -288,9 +288,15 @@ getDualIssueClass(const Instruction *insn)
+    }
+ }
+ 
++} // namespace nv50_ir
++extern "C" { int uam_dual_issue = 1; } // uam_lib.h set_options(): 0 turns Maxwell dual issue off
++namespace nv50_ir {
++
+ bool
+ TargetGM107::canDualIssue(const Instruction *a, const Instruction *b) const
+ {
++   if (!uam_dual_issue)
++      return false;
+    if (!a->canCommuteDefDef(b) || !a->canCommuteDefSrc(b))
+       return false;
+ 
+diff --git a/meson.build b/meson.build
+index 1486cbc..8d4afe0 100644
+--- a/meson.build
++++ b/meson.build
+@@ -80,7 +80,16 @@ subdir('mesa-imported')
+ 
+ uam = executable(
+ 	'uam',
+-	uam_files,
++	uam_files + uam_main_files,
+ 	include_directories: uam_incs,
+ 	install: true,
+ )
++
++# Static library for running the compiler inside an application (uam_lib.h).
++uamlib = static_library(
++	'uam',
++	uam_files + uam_lib_files,
++	include_directories: uam_incs,
++	install: true,
++)
++install_headers('source/uam_lib.h')
+diff --git a/source/compiler_iface.cpp b/source/compiler_iface.cpp
+index 7ce5809..4107c33 100644
+--- a/source/compiler_iface.cpp
++++ b/source/compiler_iface.cpp
+@@ -21,11 +21,6 @@ namespace
+ 			fwrite(&dummy, 1, req, f);
+ 	}
+ 
+-	void FileAlign256(FILE* f)
+-	{
+-		long pos = ftell(f);
+-		FileWritePadding(f, Align256(pos) - pos);
+-	}
+ }
+ 
+ /* NOTE: Using a[0x270] in FP may cause an error even if we're using less than
+@@ -622,7 +617,8 @@ void DekoCompiler::GenerateHeaders()
+ 	}
+ }
+ 
+-void DekoCompiler::OutputDksh(const char* dkshFile)
++// The whole .dksh file in memory (what OutputDksh writes).
++std::vector<uint8_t> DekoCompiler::GetDksh()
+ {
+ 	DkshHeader hdr = {};
+ 	hdr.magic        = DKSH_MAGIC;
+@@ -632,29 +628,35 @@ void DekoCompiler::OutputDksh(const char* dkshFile)
+ 	hdr.programs_off = sizeof(DkshHeader);
+ 	hdr.num_programs = 1;
+ 
++	std::vector<uint8_t> out;
++	auto put = [&out](const void* p, size_t n) { const uint8_t* b = (const uint8_t*)p; out.insert(out.end(), b, b + n); };
++	auto align = [&out]() { out.resize(Align256(out.size()), 0); };
++	put(&hdr, sizeof(hdr));
++	put(&m_dkph, sizeof(m_dkph));
++	align();
++	if (m_stage != pipeline_stage_compute)
++	{
++		static const char s_padding[s_shaderStartOffset] = "lol nvidia why did you make us waste space here";
++		put(s_padding, sizeof(s_padding));
++		put(&m_nvsh, sizeof(m_nvsh));
++	}
++	put(m_code, m_codeSize);
++	align();
++	if (m_dataSize)
++	{
++		put(m_data, m_dataSize);
++		align();
++	}
++	return out;
++}
++
++void DekoCompiler::OutputDksh(const char* dkshFile)
++{
++	std::vector<uint8_t> d = GetDksh();
+ 	FILE* f = fopen(dkshFile, "wb");
+ 	if (f)
+ 	{
+-		fwrite(&hdr, 1, sizeof(hdr), f);
+-		fwrite(&m_dkph, 1, sizeof(m_dkph), f);
+-		FileAlign256(f);
+-
+-		if (m_stage != pipeline_stage_compute)
+-		{
+-			static const char s_padding[s_shaderStartOffset] = "lol nvidia why did you make us waste space here";
+-			fwrite(s_padding, 1, sizeof(s_padding), f);
+-			fwrite(&m_nvsh, 1, sizeof(m_nvsh), f);
+-		}
+-
+-		fwrite(m_code, 1, m_codeSize, f);
+-		FileAlign256(f);
+-
+-		if (m_dataSize)
+-		{
+-			fwrite(m_data, 1, m_dataSize, f);
+-			FileAlign256(f);
+-		}
+-
++		fwrite(d.data(), 1, d.size(), f);
+ 		fclose(f);
+ 	}
+ }
+diff --git a/source/compiler_iface.h b/source/compiler_iface.h
+index 63e1042..02cd5ad 100644
+--- a/source/compiler_iface.h
++++ b/source/compiler_iface.h
+@@ -1,4 +1,6 @@
+ #pragma once
++#include <vector>
++#include <cstdint>
+ 
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -38,6 +40,7 @@ public:
+ 	~DekoCompiler();
+ 
+ 	bool CompileGlsl(const char* glsl);
++	std::vector<uint8_t> GetDksh();
+ 	void OutputDksh(const char* dkshFile);
+ 	void OutputRawCode(const char* rawFile);
+ 	void OutputTgsi(const char* tgsiFile);
+diff --git a/source/glsl_frontend.cpp b/source/glsl_frontend.cpp
+index 5e940ca..435eb93 100644
+--- a/source/glsl_frontend.cpp
++++ b/source/glsl_frontend.cpp
+@@ -589,3 +589,31 @@ void glsl_program_free(glsl_program prg)
+ 
+ 	ralloc_free(prg);
+ }
++
++// Runs Mesa's GLSL preprocessor (glcpp) alone: #define/#if/#include-free expansion of the source.
++// Returns a malloc'd string (free() it), or NULL with *error_log set to a malloc'd message.
++
++char* glsl_preprocess(const char* source, char** error_log)
++{
++	static bool ctx_ready = false;
++	if (!ctx_ready)
++	{
++		initialize_context(&gl_ctx, API_OPENGL_CORE);
++		ctx_ready = true;
++	}
++	void* mem = ralloc_context(NULL);
++	char* text = ralloc_strdup(mem, source);
++	char* info = ralloc_strdup(mem, "");
++	const char* src = text;
++	int fail = glcpp_preprocess(mem, &src, &info, (glcpp_extension_iterator)NULL, (struct _mesa_glsl_parse_state*)NULL, &gl_ctx);
++	char* out = NULL;
++	if (error_log) *error_log = NULL;
++	if (fail)
++	{
++		if (error_log) *error_log = strdup(info ? info : "preprocessor error");
++	}
++	else
++		out = strdup(src);
++	ralloc_free(mem);
++	return out;
++}
+diff --git a/source/glsl_frontend.h b/source/glsl_frontend.h
+index a63e24a..95521a7 100644
+--- a/source/glsl_frontend.h
++++ b/source/glsl_frontend.h
+@@ -18,6 +18,7 @@ enum pipeline_stage
+ 
+ void glsl_frontend_init();
+ void glsl_frontend_exit();
++char* glsl_preprocess(const char* source, char** error_log);
+ 
+ glsl_program glsl_program_create(const char* source, pipeline_stage stage);
+ const tgsi_token* glsl_program_get_tokens(glsl_program prg, unsigned int& num_tokens);
+diff --git a/source/meson.build b/source/meson.build
+index ea60677..a4180e5 100644
+--- a/source/meson.build
++++ b/source/meson.build
+@@ -2,7 +2,9 @@
+ uam_files += files(
+ 	'compiler_iface.cpp',
+ 	'glsl_frontend.cpp',
+-	'main.cpp',
+ 	'mini-os.c',
+ 	'tgsi_support.cpp',
+ )
++
++uam_main_files = files('main.cpp')
++uam_lib_files = files('uam_lib.cpp')
+diff --git a/source/uam_lib.cpp b/source/uam_lib.cpp
+new file mode 100644
+index 0000000..104fa6e
+--- /dev/null
++++ b/source/uam_lib.cpp
+@@ -0,0 +1,40 @@
++#include "uam_lib.h"
++#include "compiler_iface.h"
++
++namespace uamlib {
++
++static int g_opt_level = 3;
++extern "C" int uam_dual_issue;
++
++void set_options(int opt_level, bool dual_issue) {
++	g_opt_level = opt_level < 0 ? 0 : (opt_level > 3 ? 3 : opt_level);
++	uam_dual_issue = dual_issue ? 1 : 0;
++}
++
++std::vector<uint8_t> compile(Stage stage, const char *glsl) {
++	static const pipeline_stage stages[] = { pipeline_stage_vertex, pipeline_stage_tess_ctrl, pipeline_stage_tess_eval,
++		pipeline_stage_geometry, pipeline_stage_fragment, pipeline_stage_compute };
++	if (stage < STAGE_VERTEX || stage > STAGE_COMPUTE || glsl == nullptr) {
++		return {};
++	}
++	DekoCompiler compiler{ stages[stage], g_opt_level };
++	if (!compiler.CompileGlsl(glsl)) {
++		return {};
++	}
++	return compiler.GetDksh();
++}
++
++bool preprocess(const char *glsl, std::string &out, std::string &error) {
++	char *log = nullptr;
++	char *text = glsl_preprocess(glsl, &log);
++	if (!text) {
++		error = log ? log : "preprocessor error";
++		free(log);
++		return false;
++	}
++	out = text;
++	free(text);
++	return true;
++}
++
++} // namespace uamlib
+diff --git a/source/uam_lib.h b/source/uam_lib.h
+new file mode 100644
+index 0000000..572e3ed
+--- /dev/null
++++ b/source/uam_lib.h
+@@ -0,0 +1,23 @@
++#pragma once
++// uam as a library: GLSL of one stage in, a deko3d shader (.dksh file bytes) out.
++// Not thread-safe: Mesa's GLSL frontend inside uam keeps global state, so call it from one thread at a time.
++// Errors are printed to stderr by uam; compile() then returns an empty vector.
++#include <cstdint>
++#include <string>
++#include <vector>
++
++namespace uamlib {
++
++enum Stage { STAGE_VERTEX, STAGE_TESS_CTRL, STAGE_TESS_EVAL, STAGE_GEOMETRY, STAGE_FRAGMENT, STAGE_COMPUTE };
++
++std::vector<uint8_t> compile(Stage stage, const char *glsl);
++
++// Code generation options for later compiles: nv50_ir optimization level (0-3, default 3) and Maxwell dual-issue
++// scheduling (uam's addition, default on).
++void set_options(int opt_level, bool dual_issue);
++
++// Mesa's GLSL preprocessor alone (macros and #if expanded; #version and #extension lines kept).
++// Returns false with the message in error on a preprocessor error.
++bool preprocess(const char *glsl, std::string &out, std::string &error);
++
++} // namespace uamlib
+diff --git a/switch.cross b/switch.cross
+new file mode 100644
+index 0000000..4347589
+--- /dev/null
++++ b/switch.cross
+@@ -0,0 +1,24 @@
++[binaries]
++c = '/opt/devkitpro/devkitA64/bin/aarch64-none-elf-gcc'
++cpp = '/opt/devkitpro/devkitA64/bin/aarch64-none-elf-g++'
++ar = '/opt/devkitpro/devkitA64/bin/aarch64-none-elf-gcc-ar'
++strip = '/opt/devkitpro/devkitA64/bin/aarch64-none-elf-strip'
++pkgconfig = '/opt/devkitpro/portlibs/switch/bin/aarch64-none-elf-pkg-config'
++
++[built-in options]
++c_args = ['-D__SWITCH__','-I/opt/devkitpro/portlibs/switch/include','-isystem','/opt/devkitpro/libnx/include','-march=armv8-a+crc+crypto','-mtune=cortex-a57','-mtp=soft','-fPIC','-ftls-model=local-exec','-O2','-ffunction-sections','-fdata-sections']
++c_link_args = ['-march=armv8-a+crc+crypto','-mtune=cortex-a57','-mtp=soft','-fPIC','-ftls-model=local-exec','-L/opt/devkitpro/portlibs/switch/lib','-L/opt/devkitpro/libnx/lib','-lnx']
++cpp_args = ['-D__SWITCH__','-I/opt/devkitpro/portlibs/switch/include','-isystem','/opt/devkitpro/libnx/include','-march=armv8-a+crc+crypto','-mtune=cortex-a57','-mtp=soft','-fPIC','-ftls-model=local-exec','-O2','-ffunction-sections','-fdata-sections']
++cpp_link_args = ['-march=armv8-a+crc+crypto','-mtune=cortex-a57','-mtp=soft','-fPIC','-ftls-model=local-exec','-L/opt/devkitpro/portlibs/switch/lib','-L/opt/devkitpro/libnx/lib','-lnx']
++
++[host_machine]
++system = 'horizon'
++cpu_family = 'aarch64'
++cpu = 'cortex-a57'
++endian = 'little'
++
++[target_machine]
++system = 'horizon'
++cpu_family = 'aarch64'
++cpu = 'cortex-a57'
++endian = 'little'

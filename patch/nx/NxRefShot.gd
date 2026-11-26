@@ -1,0 +1,210 @@
+extends Node
+# Renderer comparison (test aid): when sdmc:/switch/buckshot_roulette/nx_refshot.txt exists (or NX_REFSHOT_DIR is set on
+# a PC), captures the same frames as the PC reference script (main menu; the corridor at a frozen camera moment) as
+# refshot_<menu|corridor>_<renderer>.png next to that file, then quits. Does nothing otherwise.
+const TRIGGER := "sdmc:/switch/buckshot_roulette/nx_refshot.txt"
+
+var out_dir := ""
+var tag := ""
+var state := "menu"
+var t := 0.0
+var wait := 0
+
+func _ready():
+	out_dir = OS.get_environment("NX_REFSHOT_DIR")
+	if out_dir.is_empty() and FileAccess.file_exists(TRIGGER):
+		out_dir = TRIGGER.get_base_dir()
+	if out_dir.is_empty():
+		set_process(false)
+		return
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	var adapter := RenderingServer.get_video_adapter_name().to_lower()
+	tag = "deko" if adapter.contains("deko") else ("zink" if adapter.contains("zink") else adapter.get_slice(" ", 0))
+	print("[nx refshot] capturing as '%s' into %s" % [tag, out_dir])
+
+func _node(script_name: String) -> Node:
+	for n in get_tree().root.find_children("*", "", true, false):
+		var sc = n.get_script()
+		if sc and sc.resource_path.ends_with("/" + script_name):
+			return n
+	return null
+
+# Variants of the frozen corridor frame (no screen filters), each switching one thing off, to find where two renderers
+# differ: textures only, no ambient/sky light, no lamps.
+var variants := ["flatwhite"]
+var variant_index := 0
+var env: Environment
+var saved_ambient := {}
+
+func _variant(i: int):
+	variant_index = i
+	if env == null:
+		var we = get_tree().root.find_children("*", "WorldEnvironment", true, false)
+		env = we[0].environment if we.size() > 0 else null
+	# undo the previous variant
+	for mi in get_tree().root.find_children("*", "MeshInstance3D", true, false):
+		mi.material_override = null
+	for l in get_tree().root.find_children("*", "Light3D", true, false):
+		if l.has_meta("nx_color"):
+			l.light_color = l.get_meta("nx_color")
+		if l.has_meta("nx_shadow"):
+			l.shadow_enabled = l.get_meta("nx_shadow")
+	if env:
+		env.adjustment_enabled = true
+	if env and saved_ambient.size() > 0:
+		env.ambient_light_source = saved_ambient.source
+		env.ambient_light_energy = saved_ambient.energy
+		env.ambient_light_sky_contribution = saved_ambient.sky
+	for l in get_tree().root.find_children("*", "Light3D", true, false):
+		if l.has_meta("nx_hidden"):
+			l.visible = true
+	if i > variants.size():
+		_close_ups()
+		return
+	match variants[i - 1]:
+		"albedo":
+			# every mesh unlit with its own albedo texture and colour: only the textures show
+			for mi in get_tree().root.find_children("*", "MeshInstance3D", true, false):
+				var src: Material = mi.get_active_material(0)
+				var m := StandardMaterial3D.new()
+				m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				if src is BaseMaterial3D:
+					m.albedo_texture = src.albedo_texture
+					m.albedo_color = src.albedo_color
+				mi.material_override = m
+		"whitelights":
+			for l in get_tree().root.find_children("*", "Light3D", true, false):
+				l.set_meta("nx_color", l.light_color)
+				l.light_color = Color.WHITE
+		"litstandard":
+			# white lights and Godot's standard lit material with each mesh's own texture: the game's own shaders out
+			for l in get_tree().root.find_children("*", "Light3D", true, false):
+				l.set_meta("nx_color", l.light_color)
+				l.light_color = Color.WHITE
+			for mi in get_tree().root.find_children("*", "MeshInstance3D", true, false):
+				var src: Material = mi.get_active_material(0)
+				var m := StandardMaterial3D.new()
+				if src is BaseMaterial3D:
+					m.albedo_texture = src.albedo_texture
+					m.albedo_color = src.albedo_color
+				mi.material_override = m
+		"diffuseonly", "lambert", "flatwhite", "flatwhite_noadjust", "onelight":
+			var name: String = variants[i - 1]
+			var first := true
+			for l in get_tree().root.find_children("*", "Light3D", true, false):
+				l.set_meta("nx_color", l.light_color)
+				l.light_color = Color.WHITE
+				if name == "onelight" and l.is_visible_in_tree():
+					if first:
+						first = false
+					else:
+						l.visible = false
+						l.set_meta("nx_hidden", true)
+			for mi in get_tree().root.find_children("*", "MeshInstance3D", true, false):
+				var src: Material = mi.get_active_material(0)
+				var m := StandardMaterial3D.new()
+				m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+				m.metallic = 0.0
+				if name == "lambert":
+					m.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
+				if name.begins_with("flatwhite") or name == "onelight":
+					m.albedo_color = Color(0.7, 0.7, 0.7)
+				elif src is BaseMaterial3D:
+					m.albedo_texture = src.albedo_texture
+					m.albedo_color = src.albedo_color
+				mi.material_override = m
+			if name == "flatwhite_noadjust" and env:
+				saved_ambient = {"source": env.ambient_light_source, "energy": env.ambient_light_energy, "sky": env.ambient_light_sky_contribution}
+				env.adjustment_enabled = false
+	state = "variant"
+	wait = 30
+
+# The table as the player sees it on sitting down: the end of the game's own "camera enter backroom" animation (the
+# lives display and the shotgun are in view).
+var close_ups := [["table", 5.5], ["table_noshadows", 5.5]]
+var close_up_index := 0
+
+func _close_ups():
+	if close_up_index >= close_ups.size():
+		print("[nx refshot] done")
+		get_tree().quit()
+		return
+	var ac: AnimationPlayer = _node("IntroManager.gd").animator_camera
+	ac.play("camera enter backroom")
+	ac.seek(close_ups[close_up_index][1], true)
+	ac.speed_scale = 0.0
+	if close_ups[close_up_index][0].ends_with("noshadows"):
+		for l in get_tree().root.find_children("*", "Light3D", true, false):
+			l.shadow_enabled = false
+	# the lives display is only lit during a round: show all its elements
+	for parent in get_tree().root.find_children("health counter ui parent", "Node3D", true, false):
+		parent.visible = true
+		for n in parent.find_children("*", "Node3D", true, false):
+			n.visible = true
+	state = "close_up"
+	wait = 45
+
+func _save(name: String):
+	var path := out_dir.path_join("refshot_%s_%s.png" % [name, tag])
+	var err := get_viewport().get_texture().get_image().save_png(path)
+	print("[nx refshot] %s: %s" % [path, error_string(err)])
+
+func _process(delta):
+	t += delta
+	if t > 600.0:
+		print("[nx refshot] timeout in state ", state)
+		get_tree().quit()
+		return
+	if get_node_or_null("/root/NxMenu/NxWarmup"):
+		return # shaders first
+	match state:
+		"menu":
+			var mm = _node("MenuManager.gd")
+			if mm and t > 3.0 and !mm.viewing_intro:
+				state = "menu_shot"
+				wait = 60
+		"menu_shot":
+			wait -= 1
+			if wait == 0:
+				_save("menu")
+				_node("MenuManager.gd").buttons[0].emit_signal("is_pressed")
+				state = "loading"
+		"loading":
+			if get_tree().current_scene and get_tree().current_scene.name == "main":
+				state = "settle"
+				t = 0.0
+		"settle":
+			if t > 6.0:
+				var ac: AnimationPlayer = _node("IntroManager.gd").animator_camera
+				ac.play("camera enter backroom")
+				ac.seek(2.29, true)
+				ac.speed_scale = 0.0
+				get_tree().paused = true
+				state = "game_shot"
+				wait = 60
+		"game_shot":
+			wait -= 1
+			if wait == 0:
+				_save("corridor")
+				# the same frame without the game's screen filters (live toggle; the setting is not saved)
+				var compat = get_node_or_null("/root/NxMenu/NxCompat")
+				if compat and compat.has_method("set_screen_filters"):
+					compat.set_screen_filters(false)
+				state = "nofilter_shot"
+				wait = 30
+		"nofilter_shot":
+			wait -= 1
+			if wait == 0:
+				_save("corridor_nofilter")
+				_variant(1)
+		"close_up":
+			wait -= 1
+			if wait == 0:
+				_save("closeup_" + close_ups[close_up_index][0])
+				close_up_index += 1
+				_close_ups()
+		"variant":
+			wait -= 1
+			if wait == 0:
+				_save("corridor_" + variants[variant_index - 1])
+				_variant(variant_index + 1)

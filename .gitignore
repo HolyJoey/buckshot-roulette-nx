@@ -1,0 +1,12 @@
+# game data and local builds: never committed
+extracted/
+pck/
+out/
+dist/
+godot/
+third_party/
+*.log
+*.pck
+*.nro
+__pycache__/
+release_assets/icon.jpg
