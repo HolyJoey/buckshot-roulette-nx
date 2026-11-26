@@ -48,6 +48,18 @@ window/size/mode=3
 """
 
 
+# Edits to the game's own scripts, made while the pack is built from the player's copy (no game code ships with the port).
+# The game's PC OpenGL mode compensates for Godot 4.1's Compatibility renderer (an extra colour filter, halved lamps, a
+# swapped table lamp, hidden objects). The Switch engine renders like Forward+ instead (environment adjustments, a
+# linear-light 3D image, lamps that cast shadows on PC dimmed), so the game runs its normal (Vulkan) setup.
+SCRIPT_EDITS = {
+    "res://scripts/PipelineManager.gd": [
+        (b"GlobalVariables.using_gl = !is_instance_valid(RenderingServer.get_rendering_device())",
+         b"GlobalVariables.using_gl = false # Switch port: rendered like Forward+ (see make_switch_pck.py)"),
+    ],
+}
+
+
 def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
@@ -63,6 +75,15 @@ def main():
         if not any(e.path == "res://scripts/MenuManager.gd" for e in entries):
             sys.exit("this does not look like Buckshot Roulette's game data")
         print("read %d files from %s" % (len(entries), src))
+        for e in entries:
+            if e.path in SCRIPT_EDITS:
+                f.seek(e.offset)
+                code = f.read(e.size)
+                for a, b in SCRIPT_EDITS[e.path]:
+                    if a not in code:
+                        sys.exit("unexpected game version: %s has changed" % e.path)
+                    code = code.replace(a, b)
+                extra[e.path] = code
         items = [(e.path, (f, e.offset, e.size, e.md5)) for e in entries if e.path not in extra]
         items += list(extra.items())
         count = write_pck(dst, version[1:], items)

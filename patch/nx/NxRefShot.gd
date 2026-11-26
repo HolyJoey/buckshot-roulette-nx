@@ -31,7 +31,7 @@ func _node(script_name: String) -> Node:
 
 # Variants of the frozen corridor frame (no screen filters), each switching one thing off, to find where two renderers
 # differ: textures only, no ambient/sky light, no lamps.
-var variants := ["flatwhite"]
+var variants: Array = Array(OS.get_environment("NX_REFSHOT_VARIANTS").split(",", false)) if OS.has_environment("NX_REFSHOT_VARIANTS") else ["flatwhite"]
 var variant_index := 0
 var env: Environment
 var saved_ambient := {}
@@ -43,7 +43,7 @@ func _variant(i: int):
 		env = we[0].environment if we.size() > 0 else null
 	# undo the previous variant
 	for mi in get_tree().root.find_children("*", "MeshInstance3D", true, false):
-		mi.material_override = null
+		mi.material_override = mi.get_meta("nx_override") if mi.has_meta("nx_override") else mi.material_override
 	for l in get_tree().root.find_children("*", "Light3D", true, false):
 		if l.has_meta("nx_color"):
 			l.light_color = l.get_meta("nx_color")
@@ -61,6 +61,9 @@ func _variant(i: int):
 	if i > variants.size():
 		_close_ups()
 		return
+	for mi in get_tree().root.find_children("*", "MeshInstance3D", true, false):
+		if not mi.has_meta("nx_override"):
+			mi.set_meta("nx_override", mi.material_override)
 	match variants[i - 1]:
 		"albedo":
 			# every mesh unlit with its own albedo texture and colour: only the textures show
