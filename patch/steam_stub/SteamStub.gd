@@ -3,6 +3,8 @@ extends Node
 ## Registered as the autoload "Steam" so the game's scripts compile and run without Steam.
 ## Leaderboards and achievements are no-ops. Multiplayer lobbies and P2P messages run over SteamNet.gd (UDP between
 ## the players, codes instead of Steam lobby IDs); the game's own multiplayer code is unchanged.
+## The same script is the PC crossplay mod's "NxSteam" (mods/pc_crossplay): there the real GodotSteam singleton exists,
+## and this one takes the player's Steam ID and name from it and handles only the multiplayer calls.
 
 signal avatar_loaded(avatar_id, size, data)
 signal join_requested(lobby_id, steam_id)
@@ -48,6 +50,7 @@ const P2P_SEND_RELIABLE = 2
 
 
 var net: RefCounted
+var real_steam: Object = null # GodotSteam, when this runs as the PC crossplay mod
 var my_id := 0
 var my_name := ""
 var lobby_id := 0
@@ -61,6 +64,8 @@ const LOBBY_DISTANCE_FILTER_WORLDWIDE = 3
 # runs before this autoload's.
 func _init() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	if Engine.has_singleton("Steam"):
+		real_steam = Engine.get_singleton("Steam")
 	# a stable player id (Steam IDs are 64-bit; any unique positive number works for the game)
 	var cfg := ConfigFile.new()
 	var path := "user://nx_multiplayer.cfg"
@@ -75,7 +80,7 @@ func _init() -> void:
 		my_name = "Player %04d" % (my_id % 10000)
 		cfg.set_value("mp", "name", my_name)
 	cfg.save(path)
-	net = load("res://nx/SteamNet.gd").new(my_id, my_name)
+	net = load((get_script() as Script).resource_path.get_base_dir().path_join("SteamNet.gd")).new(my_id, my_name)
 	net.lobby_ready.connect(_on_lobby_ready)
 	net.join_result.connect(_on_join_result)
 	net.member_entered.connect(_on_member_entered)
@@ -86,6 +91,14 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	net.poll()
+
+# PC crossplay mod: the real Steam ID and name (Steam is initialised by the game's own script after this one loads).
+func _sync_ids() -> void:
+	if real_steam and real_steam.loggedOn() and real_steam.getSteamID() > 0:
+		my_id = real_steam.getSteamID()
+		my_name = real_steam.getPersonaName()
+		net.my_id = my_id
+		net.my_name = my_name
 
 func _on_lobby_ready(code: int) -> void:
 	lobby_id = code
@@ -120,9 +133,19 @@ func steamInit(_retrieve_stats := true, _app_id := 0, _embed_callbacks := false)
 
 func run_callbacks() -> void: pass
 func loggedOn() -> bool: return true
-func getSteamID() -> int: return my_id
-func getPersonaName() -> String: return my_name
-func getFriendPersonaName(id = 0) -> String: return my_name if id == my_id else net.name_of(id)
+func getSteamID() -> int:
+	_sync_ids()
+	return my_id
+func getPersonaName() -> String:
+	_sync_ids()
+	return my_name
+func getFriendPersonaName(id = 0) -> String:
+	if id == my_id:
+		return my_name
+	for m in net.members:
+		if m.id == id:
+			return m.name
+	return real_steam.getFriendPersonaName(id) if real_steam else "Player"
 func getPlayerAvatar(_size = 2, _id = 0) -> void: pass
 func isSteamRunningOnSteamDeck() -> bool: return false
 func activateGameOverlayInviteDialog(_lobby = 0) -> void: pass
@@ -138,11 +161,13 @@ func downloadLeaderboardEntries(_start = 0, _end = 0, _type = 0, _handle = 0) ->
 func getLeaderboardEntryCount(_handle = 0) -> int: return 0
 
 func createLobby(_type = 0, _max = 2) -> void:
+	_sync_ids()
 	net.leave()
 	lobby_id = 0
 	net.host()
 
 func joinLobby(id = 0) -> void:
+	_sync_ids()
 	net.leave()
 	lobby_id = 0
 	if not net.join(int(id)):

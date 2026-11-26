@@ -24,4 +24,13 @@ cp "$ROOT/docs/ADVANCED.md" "$STAGE/docs/"
 cp -r "$ROOT/LICENSES" "$STAGE/"
 
 (cd "$STAGE" && zip -qr "../$NAME.zip" .)
+
+# The PC crossplay mod: override.cfg + nx_crossplay/ (its patcher and the same multiplayer scripts as the Switch).
+MOD="$ROOT/dist/BuckshotRouletteNX-crossplay-mod-$VERSION"
+rm -rf "$MOD" "$MOD.zip"
+mkdir -p "$MOD/nx_crossplay"
+cp "$ROOT/mods/pc_crossplay/override.cfg" "$ROOT/mods/pc_crossplay/README.txt" "$MOD/"
+cp "$ROOT/mods/pc_crossplay/nx_crossplay/NxCrossplay.gd" "$ROOT"/patch/steam_stub/SteamStub.gd "$ROOT"/patch/steam_stub/SteamNet.gd "$MOD/nx_crossplay/"
+(cd "$MOD" && zip -qr "../$(basename "$MOD").zip" .)
+ls -la "$MOD.zip"
 ls -la "$ROOT/dist/$NAME.zip"

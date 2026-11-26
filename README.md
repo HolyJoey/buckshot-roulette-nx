@@ -46,6 +46,10 @@ The host's router is asked to open the port automatically (UPnP); otherwise both
 each other (hole punching). Very strict or shared connections (some mobile and fibre providers) cannot connect.
 Note: a code contains the host's internet address, so only share it with people you play with.
 
+**Crossplay with PC:** PC players (Steam version) can join with the crossplay mod
+(`BuckshotRouletteNX-crossplay-mod-*.zip`): copy its `override.cfg` and `nx_crossplay` folder next to the game's
+program. Everyone needs the same game version.
+
 ## Status Monitor
 
 With SaltyNX installed, Status Monitor shows the game's frame rate.
