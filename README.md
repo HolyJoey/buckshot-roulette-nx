@@ -21,9 +21,10 @@ It runs a steady **30 fps at full 3D resolution** without overclocking.
 
 ## Controls
 
-The game switches between controller and mouse by itself.
-- **Controller**: D-pad or left stick select, **A** confirm, **B** back, **X** reset.
-- **Mouse**: right stick moves the cursor, **ZR** clicks. Or tap the touch screen.
+The game switches between controller and touch by itself.
+- **Controller**: D-pad or left stick select, **A** confirm, **B** back, **X** reset. The right stick moves a cursor,
+  **ZR** clicks.
+- **Touch**: tap the screen.
 - **+**: the port menu (graphics, controls, sound, cheats). Settings save when you close it.
 - **-**: the game's own pause/exit. (CONTROLS > "Swap + and -" puts them the other way round.)
 
@@ -42,14 +43,10 @@ See [docs/ADVANCED.md](docs/ADVANCED.md) and [engine/README.md](engine/README.md
 ## Credits
 
 - **[Mike Klubnika](https://mikeklubnika.itch.io)**: the game, [Buckshot Roulette](https://store.steampowered.com/app/2835570/Buckshot_Roulette/)
-- **[r4lix](https://github.com/r4lix)**: the Switch port this version is based on, [buckshot_roulette-nx](https://github.com/r4lix/buckshot_roulette-nx)
+- **[r4lix](https://github.com/r4lix)**: this project started from his Switch port, [buckshot_roulette-nx](https://github.com/r4lix/buckshot_roulette-nx).
+  The deko3d renderer, performance work and most of the port scripts are new.
 - **[Wivi2013](https://github.com/Wivi2013)**: for showing how deko3d is done in his port [mcla-nx](https://github.com/Wivi2013/mcla-nx)
 - **[Godot Engine](https://godotengine.org)**, **[devkitPro / libnx](https://github.com/switchbrew/libnx)**,
   **[deko3d](https://github.com/devkitPro/deko3d)** and **[uam](https://github.com/devkitPro/uam)** (fincs)
 
 Licenses: see [LICENSES](LICENSES/README.txt).
-
-## Takedown notice
-
-This is an unofficial fan-made port. If Mike Klubnika or any rights holder wants this project taken down, open an
-issue and it will be taken down within 48 hours.
