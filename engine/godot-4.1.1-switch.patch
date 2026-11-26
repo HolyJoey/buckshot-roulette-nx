@@ -24,105 +24,19 @@ index 22c9e18..ce87fdb 100644
                  env.Append(LINKFLAGS=["-Wl,-S", "-Wl,-x", "-Wl,-dead_strip"])
              else:
 diff --git a/drivers/gles3/rasterizer_gles3.cpp b/drivers/gles3/rasterizer_gles3.cpp
-index d66e5f5..e636d3f 100644
+index d66e5f5..1e769b9 100644
 --- a/drivers/gles3/rasterizer_gles3.cpp
 +++ b/drivers/gles3/rasterizer_gles3.cpp
-@@ -315,6 +315,60 @@ void RasterizerGLES3::prepare_for_blitting_render_targets() {
+@@ -315,6 +315,7 @@ void RasterizerGLES3::prepare_for_blitting_render_targets() {
  	utils->capture_timestamps_end();
  }
  
-+#ifdef NX_ZINK
-+// Switch (Zink on NVK): the viewport is stretched to the screen with one fullscreen triangle (nearest sampling, like the
-+// blit it replaces) rather than through NVK's scaled image blit, which draws two triangles.
-+static GLuint nx_stretch_program = 0, nx_stretch_vao = 0;
-+static GLint nx_stretch_flip = -1;
-+static bool nx_stretch_init() {
-+	if (nx_stretch_program) {
-+		return true;
-+	}
-+	static const char *vs =
-+			"#version 300 es\n"
-+			"uniform float flip;\n"
-+			"out vec2 uv;\n"
-+			"void main() {\n"
-+			"  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2.0 - 1.0;\n"
-+			"  uv = p * 0.5 + 0.5;\n"
-+			"  if (flip > 0.5) uv.y = 1.0 - uv.y;\n"
-+			"  gl_Position = vec4(p, 0.0, 1.0);\n"
-+			"}\n";
-+	static const char *fs =
-+			"#version 300 es\n"
-+			"precision mediump float;\n"
-+			"uniform sampler2D src;\n"
-+			"in vec2 uv;\n"
-+			"out vec4 frag;\n"
-+			"void main() { frag = texture(src, uv); }\n";
-+	GLuint v = glCreateShader(GL_VERTEX_SHADER);
-+	glShaderSource(v, 1, &vs, nullptr);
-+	glCompileShader(v);
-+	GLuint f = glCreateShader(GL_FRAGMENT_SHADER);
-+	glShaderSource(f, 1, &fs, nullptr);
-+	glCompileShader(f);
-+	GLuint p = glCreateProgram();
-+	glAttachShader(p, v);
-+	glAttachShader(p, f);
-+	glLinkProgram(p);
-+	glDeleteShader(v);
-+	glDeleteShader(f);
-+	GLint ok = 0;
-+	glGetProgramiv(p, GL_LINK_STATUS, &ok);
-+	if (!ok) {
-+		glDeleteProgram(p);
-+		return false;
-+	}
-+	nx_stretch_program = p;
-+	nx_stretch_flip = glGetUniformLocation(p, "flip");
-+	glUseProgram(p);
-+	glUniform1i(glGetUniformLocation(p, "src"), 0);
-+	glUseProgram(0);
-+	glGenVertexArrays(1, &nx_stretch_vao);
-+	return true;
-+}
-+#endif
 +
  void RasterizerGLES3::_blit_render_target_to_screen(RID p_render_target, DisplayServer::WindowID p_screen, const Rect2 &p_screen_rect, uint32_t p_layer, bool p_first) {
  	GLES3::RenderTarget *rt = GLES3::TextureStorage::get_singleton()->get_render_target(p_render_target);
  
-@@ -353,6 +407,32 @@ void RasterizerGLES3::_blit_render_target_to_screen(RID p_render_target, Display
- 	}
- 
- 	Vector2i screen_rect_end = p_screen_rect.get_end();
-+#ifdef NX_ZINK
-+	if (rt->view_count == 1 && nx_stretch_init()) {
-+		glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
-+		glViewport(p_screen_rect.position.x, p_screen_rect.position.y, p_screen_rect.size.x, p_screen_rect.size.y);
-+		glDisable(GL_BLEND);
-+		glDisable(GL_DEPTH_TEST);
-+		glDisable(GL_CULL_FACE);
-+		glDisable(GL_SCISSOR_TEST);
-+		glUseProgram(nx_stretch_program);
-+		glUniform1f(nx_stretch_flip, flip_y ? 1.0f : 0.0f);
-+		glActiveTexture(GL_TEXTURE0);
-+		glBindTexture(GL_TEXTURE_2D, rt->color);
-+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-+		glBindVertexArray(nx_stretch_vao);
-+		glDrawArrays(GL_TRIANGLES, 0, 3);
-+		glBindVertexArray(0);
-+		glBindTexture(GL_TEXTURE_2D, 0);
-+		glUseProgram(0);
-+		if (read_fbo != 0) {
-+			glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-+			glDeleteFramebuffers(1, &read_fbo);
-+		}
-+		return;
-+	}
-+#endif
- 	glBlitFramebuffer(0, 0, rt->size.x, rt->size.y,
- 			p_screen_rect.position.x, flip_y ? screen_rect_end.y : p_screen_rect.position.y, screen_rect_end.x, flip_y ? p_screen_rect.position.y : screen_rect_end.y,
- 			GL_COLOR_BUFFER_BIT, GL_NEAREST);
 diff --git a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_scene_gles3.cpp
-index e6e7dd6..499f3c9 100644
+index e6e7dd6..2b3aeef 100644
 --- a/drivers/gles3/rasterizer_scene_gles3.cpp
 +++ b/drivers/gles3/rasterizer_scene_gles3.cpp
 @@ -64,35 +64,135 @@ uint32_t RasterizerSceneGLES3::geometry_instance_get_pair_mask() {
@@ -484,7 +398,7 @@ index e6e7dd6..499f3c9 100644
  		global_defines += "\n#define MAX_LIGHT_DATA_STRUCTS " + itos(config->max_renderable_lights) + "\n";
  		global_defines += "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(MAX_DIRECTIONAL_LIGHTS) + "\n";
  		global_defines += "\n#define MAX_FORWARD_LIGHTS uint(" + itos(config->max_lights_per_object) + ")\n";
-+		// Switch port (nx/no_specular): drop the specular part of every light (cheaper per-light loop on Zink/NVK).
++		// Switch port (nx/no_specular): drop the specular part of every light (a cheaper per-light loop).
 +		if (ProjectSettings::get_singleton()->has_setting("nx/no_specular") && bool(GLOBAL_GET("nx/no_specular"))) {
 +			global_defines += "\n#define SPECULAR_DISABLED\n";
 +			print_line("[nx] scene shaders: specular disabled");
@@ -511,7 +425,7 @@ index 9709d6b..5e22a19 100644
  		//used during setup
  		GeometryInstanceSurface *surface_caches = nullptr;
 diff --git a/drivers/gles3/shader_gles3.cpp b/drivers/gles3/shader_gles3.cpp
-index 29e9ada..f869103 100644
+index 29e9ada..6d76523 100644
 --- a/drivers/gles3/shader_gles3.cpp
 +++ b/drivers/gles3/shader_gles3.cpp
 @@ -36,6 +36,8 @@
@@ -584,7 +498,7 @@ index 29e9ada..f869103 100644
  void ShaderGLES3::set_shader_cache_dir(const String &p_dir) {
  	shader_cache_dir = p_dir;
 +#ifdef NX_DEKO
-+	// dkgl program binaries are not Mesa's: keep them apart from the Zink build's cache in the same user folder.
++	// dkgl program binaries live in their own folder of the shader cache.
 +	shader_cache_dir = p_dir.path_join("dkgl");
 +	if (!p_dir.is_empty()) {
 +		Ref<DirAccess> da = DirAccess::create_for_path(shader_cache_dir);
@@ -799,10 +713,10 @@ index 1ffacdf..b7d467b 100644
  }
 diff --git a/platform/switch/SCsub b/platform/switch/SCsub
 new file mode 100644
-index 0000000..9720099
+index 0000000..9b4feee
 --- /dev/null
 +++ b/platform/switch/SCsub
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,17 @@
 +#!/usr/bin/env python
 +
 +Import("env")
@@ -814,16 +728,10 @@ index 0000000..9720099
 +    "audio_driver_switch.cpp",
 +    "posix_stubs.c",
 +]
-+if env["zink"]:
-+    files += ["nvk_compat.c"]
-+    env_hook = env.Clone()
-+    env_hook.Prepend(CPPPATH=["#thirdparty/vulkan/include"])
-+    files += [env_hook.Object("nx_zink_hook.cpp")]
-+
-+if env["deko"]:
-+    env_dkgl = env.Clone()
-+    env_dkgl.Append(CXXFLAGS=["-std=gnu++17"])
-+    files += [env_dkgl.Object(f) for f in Glob("dkgl/*.cpp")]
++# dkgl: the GL ES 3 / EGL layer on deko3d that the GLES3 renderer draws through.
++env_dkgl = env.Clone()
++env_dkgl.Append(CXXFLAGS=["-std=gnu++17"])
++files += [env_dkgl.Object(f) for f in Glob("dkgl/*.cpp")]
 +
 +prog = env.add_program("#bin/godot", files)
 diff --git a/platform/switch/audio_driver_switch.cpp b/platform/switch/audio_driver_switch.cpp
@@ -1011,10 +919,10 @@ index 0000000..d707350
 +static inline void vsyslog(int, const char *, va_list) {}
 diff --git a/platform/switch/detect.py b/platform/switch/detect.py
 new file mode 100644
-index 0000000..25d6481
+index 0000000..be22810
 --- /dev/null
 +++ b/platform/switch/detect.py
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,105 @@
 +import os
 +import sys
 +
@@ -1043,12 +951,7 @@ index 0000000..25d6481
 +
 +
 +def get_opts():
-+    from SCons.Variables import BoolVariable
-+
-+    return [
-+        BoolVariable("zink", "GL on nxvk's Zink (OpenGL over Vulkan; old renderer, needs deko=no)", False),
-+        BoolVariable("deko", "GL on dkgl (platform/switch/dkgl: the GLES3 subset Godot uses, on deko3d); the default renderer", True),
-+    ]
++    return []
 +
 +
 +def get_flags():
@@ -1056,7 +959,6 @@ index 0000000..25d6481
 +        ("arch", "arm64"),
 +        ("target", "template_release"),
 +        ("vulkan", False),
-+        ("use_volk", True),
 +        ("opengl3", True),
 +        ("openxr", False),
 +        ("builtin_pcre2_with_jit", False),
@@ -1099,9 +1001,7 @@ index 0000000..25d6481
 +    env["MAXLINELENGTH"] = 8000
 +    env["TEMPFILEARGESCFUNC"] = lambda arg: str(arg).replace("\\", "/")
 +    env["ARCOM"] = "${TEMPFILE('$AR $ARFLAGS $TARGET $SOURCES','$ARCOMSTR')}"
-+    # nxvk goes between the objects and the libraries: whole archive for the driver, then its support libs.
-+    env["NXVK_LINK"] = ""
-+    env["LINKCOM"] = "${TEMPFILE('$LINK -o $TARGET $LINKFLAGS $__RPATH $SOURCES $_LIBDIRFLAGS $NXVK_LINK $_LIBFLAGS','$LINKCOMSTR')}"
++    env["LINKCOM"] = "${TEMPFILE('$LINK -o $TARGET $LINKFLAGS $__RPATH $SOURCES $_LIBDIRFLAGS $_LIBFLAGS','$LINKCOMSTR')}"
 +
 +    arch = ["-march=armv8-a+crc+crypto", "-mtune=cortex-a57", "-mtp=soft", "-fPIE"]
 +    env.Append(CCFLAGS=arch + ["-ffunction-sections", "-fdata-sections"])
@@ -1109,57 +1009,31 @@ index 0000000..25d6481
 +    env.Append(CPPPATH=[dkp + "/libnx/include", dkp + "/portlibs/switch/include", "#platform/switch", "#platform/switch/compat"])
 +    env.Append(LIBPATH=[dkp + "/libnx/lib", dkp + "/portlibs/switch/lib"])
 +    env.Append(LINKFLAGS=arch + ["-specs=" + dkp + "/libnx/switch.specs", "-Wl,--gc-sections"])
-+    # Mesa GL (devkitPro) and nxvk each carry their own Mesa: one or the other per build.
-+    if env["opengl3"]:
-+        env.Append(CPPDEFINES=["GLES3_ENABLED"])
-+        if env["deko"]:
-+            # dkgl: GL and EGL implemented on deko3d; shaders compiled at run time by uam (as a library).
-+            if env["zink"]:
-+                print("Switch: zink=yes needs deko=no")
-+                sys.exit(255)
-+            here = os.path.dirname(os.path.abspath(__file__)).replace("\\", "/")
-+            pkg = os.environ.get("DKGL_PKG", here + "/../../../../deko-pkg").replace("\\", "/")
-+            if not os.path.isfile(pkg + "/lib/libuam.a"):
-+                print("uam library package (lib/libuam.a, include/uam_lib.h) not found at %s (set DKGL_PKG)" % pkg)
-+                sys.exit(255)
-+            env.Append(CPPDEFINES=["NX_DEKO"])
-+            env.Append(CPPPATH=[pkg + "/include"])
-+            env.Append(LIBPATH=[pkg + "/lib"])
-+            env.Append(LIBS=["uam", os.environ.get("DKGL_DEKO_LIB", "deko3d")])  # DKGL_DEKO_LIB=deko3dd: the checking debug build
-+        elif not env["zink"]:
-+            env.Append(LIBS=["EGL", "GLESv2", "glapi", "drm_nouveau"])
-+        if env["vulkan"]:
-+            print("Switch: the Vulkan (Mobile renderer) path was removed (unmaintained, slower, wrong image)")
-+            sys.exit(255)
++    # Renderer: Godot's GLES3 (Compatibility) renderer on dkgl, the GL ES 3 / EGL subset it uses implemented on deko3d
++    # (platform/switch/dkgl). Shaders are compiled at run time by uam, linked as a library (engine/uam-switch.patch).
++    if not env["opengl3"] or env["vulkan"]:
++        print("Switch: only the OpenGL (Compatibility) renderer is supported: opengl3=yes vulkan=no")
++        sys.exit(255)
++    env.Append(CPPDEFINES=["GLES3_ENABLED", "NX_DEKO"])
++    here = os.path.dirname(os.path.abspath(__file__)).replace("\\", "/")
++    pkg = os.environ.get("DKGL_PKG", here + "/../../../../deko-pkg").replace("\\", "/")
++    if not os.path.isfile(pkg + "/lib/libuam.a"):
++        print("uam library package (lib/libuam.a, include/uam_lib.h) not found at %s (set DKGL_PKG)" % pkg)
++        sys.exit(255)
++    env.Append(CPPPATH=[pkg + "/include"])
++    env.Append(LIBPATH=[pkg + "/lib"])
++    env.Append(LIBS=["uam", os.environ.get("DKGL_DEKO_LIB", "deko3d")])  # DKGL_DEKO_LIB=deko3dd: the checking debug build
 +    env.Append(LIBS=["nx", "pthread", "m"])
-+
-+    if env["zink"]:
-+        # OpenGL from nxvk: Zink (Gallium GL over Vulkan) + EGL + NVK, all static (nxvk-gl portlib layout).
-+        if not env["opengl3"]:
-+            print("Switch: zink=yes needs opengl3=yes")
-+            sys.exit(255)
-+        here = os.path.dirname(os.path.abspath(__file__)).replace("\\", "/")
-+        gl = os.environ.get("NXVK_GL_PKG", here + "/../../../../nxvk-pkg-gl").replace("\\", "/")  # default: next to the repo
-+        expat = here + "/../../../third_party/nxvk"
-+        # libnvk_gl_hooked.a: libnvk_gl.a with Zink's two Vulkan entry points renamed to nx_hook_* (nx_zink_hook.cpp):
-+        #   objcopy --redefine-sym vk_icdGetInstanceProcAddr=nx_hook_GetInstanceProcAddr
-+        #           --redefine-sym vk_common_GetDeviceProcAddr=nx_hook_GetDeviceProcAddr libnvk_gl.a libnvk_gl_hooked.a
-+        if not os.path.isfile(gl + "/lib/libnvk_gl_hooked.a"):
-+            print("nxvk-gl package (libnvk_gl_hooked.a) not found at %s (set NXVK_GL_PKG)" % gl)
-+            sys.exit(255)
-+        env.Append(CPPDEFINES=["NX_ZINK"])
-+        env["NXVK_LINK"] = ("-L%s/lib -L%s -Wl,--whole-archive -lnvk_gl_hooked -lnvk -Wl,--no-whole-archive "
-+                            "-Wl,--start-group -lnvk_support -lz -lexpat -Wl,--end-group -Wl,-u,vk_icdGetInstanceProcAddr") % (gl, expat)
 +
 +    # Thread-safe statics etc. come from newlib + libnx pthreads.
 +    env.Append(CCFLAGS=["-Wno-psabi"])
 +    env.Append(CXXFLAGS=["-Wno-template-id-cdtor"])
 diff --git a/platform/switch/display_server_switch.cpp b/platform/switch/display_server_switch.cpp
 new file mode 100644
-index 0000000..bffa20d
+index 0000000..af02ab5
 --- /dev/null
 +++ b/platform/switch/display_server_switch.cpp
-@@ -0,0 +1,538 @@
+@@ -0,0 +1,529 @@
 +#include "display_server_switch.h"
 +
 +#include "core/config/project_settings.h"
@@ -1239,10 +1113,6 @@ index 0000000..bffa20d
 +
 +#ifdef GLES3_ENABLED
 +bool DisplayServerSwitch::_init_egl() {
-+#ifdef NX_ZINK
-+	// GL is Zink on nxvk: NVK still refuses to create a device without this.
-+	setenv("NVK_I_WANT_A_BROKEN_VULKAN_DRIVER", "1", 1);
-+#endif
 +	egl_display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
 +	if (egl_display == EGL_NO_DISPLAY || !eglInitialize(egl_display, nullptr, nullptr)) {
 +		return false;
@@ -1629,11 +1499,6 @@ index 0000000..bffa20d
 +			interval = CLAMP((int)GLOBAL_GET("nx/swap_interval"), 1, 4);
 +		}
 +		eglSwapInterval(egl_display, p_vsync_mode == VSYNC_DISABLED ? 0 : interval);
-+#ifdef NX_ZINK
-+		// Zink presents through Vulkan (FIFO): the hook enforces intervals above 1 (nx_zink_hook.cpp).
-+		extern int nx_zink_swap_interval;
-+		nx_zink_swap_interval = p_vsync_mode == VSYNC_DISABLED ? 0 : interval;
-+#endif
 +	}
 +#endif
 +}
@@ -8751,10 +8616,10 @@ index 0000000..6b15973
 +} // extern "C"
 diff --git a/platform/switch/godot_switch.cpp b/platform/switch/godot_switch.cpp
 new file mode 100644
-index 0000000..992be50
+index 0000000..c7c9ac1
 --- /dev/null
 +++ b/platform/switch/godot_switch.cpp
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,116 @@
 +#include "os_switch.h"
 +
 +#include "main/main.h"
@@ -8769,7 +8634,7 @@ index 0000000..992be50
 +
 +static int nxlink_sock = -1;
 +
-+// nxvk needs the process to be an Application with the whole heap (as pt-pc does).
++// Run as an Application with the whole heap (started through a game: title override).
 +extern "C" {
 +u32 __nx_applet_type = AppletType_Application;
 +size_t __nx_heap_size = 0;
@@ -8815,13 +8680,8 @@ index 0000000..992be50
 +	}
 +
 +	printf("[nx] main start\n");
-+#ifdef NX_DEKO
-+	// deko3d test build: logs next to its own NRO, but runs as the main build (its folder's game pack, override.cfg,
-+	// port settings and saves). --main-pack would skip the pack's override.cfg (Godot reads it next to the pack file).
-+	argv0 = "sdmc:/switch/buckshot_roulette/buckshot_roulette.nro";
-+#endif
 +	// Test aid: NAME=VALUE lines in sdmc:/switch/buckshot_roulette/nx_env.txt become environment variables
-+	// (driver knobs such as ZINK_DESCRIPTORS, NVK_DEBUG, MESA_*), before any graphics driver starts.
++	// (dkgl test switches such as DKGL_SELFTEST, DKGL_STATS), before the graphics driver starts.
 +	if (FILE *ef = fopen("sdmc:/switch/buckshot_roulette/nx_env.txt", "r")) {
 +		char line[256];
 +		while (fgets(line, sizeof(line), ef)) {
@@ -8838,7 +8698,7 @@ index 0000000..992be50
 +	OS_Switch os(argv0);
 +	printf("[nx] OS created\n");
 +
-+	// Renderer: Godot's Compatibility (OpenGL ES 3) renderer, on Zink/nxvk (or devkitPro's Mesa GL with zink=no).
++	// Renderer: Godot's Compatibility (OpenGL ES 3) renderer, on dkgl (GL ES on deko3d, platform/switch/dkgl).
 +	printf("[nx] renderer: opengl3/gl_compatibility\n");
 +	static char a0[] = "--rendering-method";
 +	static char a2[] = "--rendering-driver";
@@ -8876,145 +8736,6 @@ index 0000000..992be50
 +	Main::cleanup();
 +	return os.get_exit_code();
 +}
-diff --git a/platform/switch/nvk_compat.c b/platform/switch/nvk_compat.c
-new file mode 100644
-index 0000000..ce5c0e1
---- /dev/null
-+++ b/platform/switch/nvk_compat.c
-@@ -0,0 +1,133 @@
-+/*
-+ * Copyright © 2026 PalindromicBreadLoaf (palindromicbreadloaf@tuta.com)
-+ * SPDX-License-Identifier: GPL-2.0-or-later
-+ *
-+ * Link-time newlib gap fills for the Switch smoke apps.
-+ */
-+#include <sys/types.h> /* off_t, before <regex.h> which uses it undeclared */
-+#include <dirent.h>
-+#include <errno.h>
-+#include <malloc.h>
-+#include <pthread.h>
-+#include <pwd.h>
-+#include <signal.h>
-+#include <stddef.h>
-+#include <string.h>
-+#include <sys/stat.h>
-+#include <unistd.h>
-+#include <regex.h>
-+#include <signal.h>
-+
-+#include <switch.h>
-+
-+/* Back rust's getrandom with CSRNG so the values are actually random. */
-+ssize_t getrandom(void *buf, size_t buflen, unsigned int flags)
-+{
-+   (void)flags;
-+   randomGet(buf, buflen);
-+   return (ssize_t)buflen;
-+}
-+
-+/* newlib has memalign() but not posix_memalign(). */
-+int posix_memalign(void **memptr, size_t alignment, size_t size)
-+{
-+   if (alignment < sizeof(void *) || (alignment & (alignment - 1)) != 0)
-+      return EINVAL;
-+   void *p = memalign(alignment, size);
-+   if (!p)
-+      return ENOMEM;
-+   *memptr = p;
-+   return 0;
-+}
-+
-+uid_t getuid(void)  { return 0; }
-+uid_t geteuid(void) { return 0; }
-+gid_t getgid(void)  { return 0; }
-+gid_t getegid(void) { return 0; }
-+
-+static long
-+get_available_processor_count(void)
-+{
-+   u64 core_mask = 0;
-+
-+   if (R_FAILED(svcGetInfo(&core_mask, InfoType_CoreMask,
-+                           CUR_PROCESS_HANDLE, 0)) ||
-+       core_mask == 0)
-+      return -1;
-+
-+   return __builtin_popcountll(core_mask);
-+}
-+
-+/* Enough of sysconf for os_get_total_physical_memory() and page-size queries. */
-+long sysconf(int name)
-+{
-+   switch (name) {
-+   case _SC_PAGESIZE:         return 4096;
-+   case _SC_PHYS_PAGES:       return (3ll * 1024 * 1024 * 1024) / 4096;
-+   case _SC_NPROCESSORS_CONF:
-+   case _SC_NPROCESSORS_ONLN: return get_available_processor_count();
-+   default:                   return -1;
-+   }
-+}
-+
-+/* This is not meaningful for homebrew, but needed regardless,
-+ * so compile is a no-op and every match reports "no match". */
-+int regcomp(regex_t *preg, const char *regex, int cflags)
-+{
-+   (void)regex; (void)cflags;
-+   if (preg) preg->re_nsub = 0;
-+   return 0;
-+}
-+
-+int regexec(const regex_t *preg, const char *string, size_t nmatch,
-+            regmatch_t pmatch[], int eflags)
-+{
-+   (void)preg; (void)string; (void)nmatch; (void)pmatch; (void)eflags;
-+   return REG_NOMATCH;
-+}
-+
-+void regfree(regex_t *preg) { (void)preg; }
-+
-+/* Horizon has no POSIX signals, so there is no mask to save or restore.
-+ * util_queue's threads are created through u_thread_create(), which only
-+ * calls this to keep signals off the new thread. */
-+int pthread_sigmask(int how, const sigset_t *set, sigset_t *oldset)
-+{
-+   (void)how; (void)set;
-+   if (oldset)
-+      memset(oldset, 0, sizeof(*oldset));
-+   return 0;
-+}
-+
-+/* One process owns the SD card. */
-+int flock(int fd, int operation)
-+{
-+   (void)fd; (void)operation;
-+   return 0;
-+}
-+
-+/* The rest are reached only from disk cache backends that Horizon does not
-+ * use.
-+ * They exist to satisfy the link and must fail rather than lie. */
-+int dirfd(DIR *dirp)
-+{
-+   (void)dirp;
-+   errno = ENOTSUP;
-+   return -1;
-+}
-+
-+int fstatat(int fd, const char *path, struct stat *buf, int flag)
-+{
-+   (void)fd; (void)path; (void)buf; (void)flag;
-+   errno = ENOTSUP;
-+   return -1;
-+}
-+
-+int getpwuid_r(uid_t uid, struct passwd *pwd, char *buf, size_t buflen,
-+               struct passwd **result)
-+{
-+   (void)uid; (void)pwd; (void)buf; (void)buflen;
-+   if (result)
-+      *result = NULL;
-+   return ENOTSUP;
-+}
 diff --git a/platform/switch/nx.h b/platform/switch/nx.h
 new file mode 100644
 index 0000000..4f38124
@@ -9043,102 +8764,6 @@ index 0000000..4f38124
 +#undef CondVar
 +#undef Barrier
 +#endif
-diff --git a/platform/switch/nx_zink_hook.cpp b/platform/switch/nx_zink_hook.cpp
-new file mode 100644
-index 0000000..8670d93
---- /dev/null
-+++ b/platform/switch/nx_zink_hook.cpp
-@@ -0,0 +1,90 @@
-+// Zink build (zink=yes): a tiny "Vulkan layer" between Zink and nxvk.
-+//
-+// Zink resolves Vulkan through two symbols; in the hooked archive (libnvk_gl_hooked.a, made with objcopy
-+// --redefine-sym) they point here. Everything passes through, except:
-+//   vkCreateSwapchainKHR   forces FIFO (vsync)
-+//   vkQueuePresentKHR      30 fps lock: waits so each frame stays on screen for two VBlanks
-+
-+#ifdef NX_ZINK
-+
-+#define VK_NO_PROTOTYPES
-+#define VK_USE_PLATFORM_VI_NN
-+#include <vulkan/vulkan.h>
-+
-+#include <switch.h>
-+
-+#include <chrono>
-+#include <cstdio>
-+#include <cstring>
-+
-+extern "C" PFN_vkVoidFunction vk_icdGetInstanceProcAddr(VkInstance instance, const char *pName);
-+extern "C" PFN_vkVoidFunction vk_common_GetDeviceProcAddr(VkDevice device, const char *pName);
-+
-+// Set by the display server from [nx] swap_interval / the Minus menu's 30 fps lock.
-+extern "C" {
-+int nx_zink_swap_interval = 1; // 2 = 30 fps lock, 0 = vsync off (profiling)
-+}
-+
-+namespace {
-+
-+PFN_vkCreateSwapchainKHR real_CreateSwapchainKHR = nullptr;
-+PFN_vkQueuePresentKHR real_QueuePresentKHR = nullptr;
-+std::chrono::steady_clock::time_point last_present{};
-+
-+void pace() {
-+	// FIFO presents one image per VBlank at most; wait so a frame stays on screen (swap_interval) of them.
-+	if (nx_zink_swap_interval >= 2 && last_present.time_since_epoch().count()) {
-+		const auto target = last_present + std::chrono::microseconds(33000 * (nx_zink_swap_interval - 1));
-+		const auto now = std::chrono::steady_clock::now();
-+		if (now < target) {
-+			svcSleepThread(std::chrono::duration_cast<std::chrono::nanoseconds>(target - now).count());
-+		}
-+	}
-+	last_present = std::chrono::steady_clock::now();
-+}
-+
-+VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR *info, const VkAllocationCallbacks *alloc, VkSwapchainKHR *sc) {
-+	VkSwapchainCreateInfoKHR ci = *info;
-+	ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
-+	VkResult r = real_CreateSwapchainKHR(device, &ci, alloc, sc);
-+	printf("[nx zink] swapchain %ux%u, %u images: %d\n", ci.imageExtent.width, ci.imageExtent.height, ci.minImageCount, (int)r);
-+	return r;
-+}
-+
-+VKAPI_ATTR VkResult VKAPI_CALL hook_QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *info) {
-+	pace();
-+	return real_QueuePresentKHR(queue, info);
-+}
-+
-+// Returns our hook for the two entry points we wrap (remembering the real one), else the real function.
-+PFN_vkVoidFunction wrap(const char *name, PFN_vkVoidFunction f) {
-+	if (!strcmp(name, "vkQueuePresentKHR")) {
-+		real_QueuePresentKHR = (PFN_vkQueuePresentKHR)f;
-+		return (PFN_vkVoidFunction)hook_QueuePresentKHR;
-+	}
-+	if (!strcmp(name, "vkCreateSwapchainKHR")) {
-+		real_CreateSwapchainKHR = (PFN_vkCreateSwapchainKHR)f;
-+		return (PFN_vkVoidFunction)hook_CreateSwapchainKHR;
-+	}
-+	return f;
-+}
-+
-+} // namespace
-+
-+extern "C" PFN_vkVoidFunction nx_hook_GetDeviceProcAddr(VkDevice device, const char *name) {
-+	PFN_vkVoidFunction f = vk_common_GetDeviceProcAddr(device, name);
-+	return (name && f) ? wrap(name, f) : f;
-+}
-+
-+extern "C" PFN_vkVoidFunction nx_hook_GetInstanceProcAddr(VkInstance instance, const char *name) {
-+	PFN_vkVoidFunction f = vk_icdGetInstanceProcAddr(instance, name);
-+	if (!name || !f) {
-+		return f;
-+	}
-+	if (!strcmp(name, "vkGetDeviceProcAddr")) {
-+		return (PFN_vkVoidFunction)nx_hook_GetDeviceProcAddr;
-+	}
-+	return wrap(name, f);
-+}
-+
-+#endif // NX_ZINK
 diff --git a/platform/switch/os_switch.cpp b/platform/switch/os_switch.cpp
 new file mode 100644
 index 0000000..b33d013
@@ -9359,7 +8984,7 @@ index 0000000..3236924
 +#endif
 diff --git a/platform/switch/posix_stubs.c b/platform/switch/posix_stubs.c
 new file mode 100644
-index 0000000..f74c84e
+index 0000000..fba444f
 --- /dev/null
 +++ b/platform/switch/posix_stubs.c
 @@ -0,0 +1,28 @@
@@ -9379,7 +9004,7 @@ index 0000000..f74c84e
 +int pclose(FILE *f) { (void)f; return -1; }
 +pid_t setsid(void) { errno = ENOSYS; return -1; }
 +
-+// newlib's getentropy (arc4random_buf in libexpat, used by nxvk) needs this hook; libnx does not supply it.
++// newlib's getentropy (arc4random_buf) needs this hook; libnx does not supply it.
 +#include <switch/kernel/random.h>
 +struct _reent;
 +int _getentropy_r(struct _reent *r, void *buf, size_t len) {
@@ -9392,7 +9017,7 @@ index 0000000..f74c84e
 +	return 0;
 +}
 diff --git a/servers/rendering/shader_compiler.cpp b/servers/rendering/shader_compiler.cpp
-index 1515ed3..bb580dd 100644
+index 1515ed3..e937916 100644
 --- a/servers/rendering/shader_compiler.cpp
 +++ b/servers/rendering/shader_compiler.cpp
 @@ -1322,6 +1322,20 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
@@ -9401,8 +9026,8 @@ index 1515ed3..bb580dd 100644
  					}
 +#ifdef HORIZON_ENABLED
 +					// Switch (OpenGL renderer): read SCREEN_TEXTURE at mip 0. Implicit-LOD texture() lets the GPU pick a mip
-+					// from screen-space derivatives, and on Zink/NVK those are wrong in the 2x2 quads that straddle the two
-+					// triangles of a screen rect: a dotted line along the diagonal of every full-screen screen shader.
++					// from screen-space derivatives, which can be wrong in the 2x2 quads that straddle the two triangles of a
++					// screen rect (a dotted line along the diagonal of every full-screen screen shader); mip 0 is also cheaper.
 +					if (is_internal_func && RS::get_singleton()->is_low_end() && vnode->name == "texture" && onode->arguments.size() == 3 &&
 +							onode->arguments[1]->type == SL::Node::NODE_TYPE_VARIABLE) {
 +						const StringName tu = static_cast<const SL::VariableNode *>(onode->arguments[1])->name;
