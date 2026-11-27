@@ -545,8 +545,13 @@ func _build_online_tab():
 		if st and st.has_method("nx_open"):
 			st.nx_open()
 		lbl_mp_status.text = "Looking up your internet address..."
-		await get_tree().create_timer(2.5, true, false, true).timeout
-		_refresh_online())
+		for i in 12:
+			await get_tree().create_timer(0.5, true, false, true).timeout
+			if st and st.nx_my_code() > 0:
+				break
+		_refresh_online()
+		var code: int = st.nx_my_code() if st else 0
+		lbl_mp_status.text = "Give this code to the host." if code > 0 else "No internet address found (no connection, or the network blocks it).")
 	_button(o, "Host: let a player in with their code", func():
 		var st = get_node_or_null("/root/Steam")
 		var code := DisplayServer.clipboard_get().strip_edges()

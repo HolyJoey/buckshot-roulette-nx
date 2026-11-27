@@ -11,15 +11,21 @@ extends RefCounted
 ##   from the guest's own code (entered on the host: SteamStub.nx_add_player_code).
 ## - The host is the hub: guests talk only to the host (as the game does with Steam); packets for another guest go
 ##   through the host.
+## - LAN: a host announces its lobby on the local network every second (broadcast to LAN_PORT). Players on the same
+##   network see it in the game's lobby search and connect to the host's local address directly (no trip through the
+##   router, which some routers do not allow: NAT loopback).
 ## - Every message is reliable and ordered per peer (sequence numbers, acks, resends), split into pieces that fit a
 ##   UDP datagram.
 
 const MAGIC := 0x58_4E_52_42 # "BRNX"
 const VERSION := 1
 const PORT := 41950
+const LAN_PORT := 41949 # lobby announcements on the local network
+const BEACON_MS := 1000
+const LAN_FRESH_MS := 4000 # an announced lobby counts as present this long after its last announcement
 const STUN_SERVERS := [["stun.l.google.com", 19302], ["stun1.l.google.com", 19302], ["stun.cloudflare.com", 3478]]
 
-enum { T_HELLO = 1, T_WELCOME, T_MEMBERS, T_DATA, T_ACK, T_LEAVE, T_PUNCH, T_PING, T_LOBBYDATA }
+enum { T_HELLO = 1, T_WELCOME, T_MEMBERS, T_DATA, T_ACK, T_LEAVE, T_PUNCH, T_PING, T_LOBBYDATA, T_BEACON }
 
 const PIECE := 1100 # payload bytes per datagram (below a typical 1280-1500 path MTU with the header)
 const RESEND_MS := 200
@@ -28,6 +34,10 @@ const PING_MS := 1000
 
 var udp := PacketPeerUDP.new()
 var bound := false
+var lan := PacketPeerUDP.new() # listens for lobby announcements
+var lan_bound := false
+var lan_lobbies := {} # code -> {ip, port, seen, members, limit}
+var last_beacon_ms := 0
 var my_id := 0
 var my_name := "Player"
 var public_ip := ""
@@ -110,6 +120,7 @@ func my_code() -> int:
 func open() -> bool:
 	if bound:
 		return true
+	udp.set_broadcast_enabled(true)
 	for port in [PORT, PORT + 1, PORT + 2, 0]:
 		if udp.bind(port, "*") == OK:
 			bound = true
@@ -117,6 +128,10 @@ func open() -> bool:
 	if not bound:
 		push_warning("[nx mp] could not open a UDP port")
 		return false
+	if lan.bind(LAN_PORT, "*") == OK:
+		lan_bound = true
+	else:
+		print("[nx mp] LAN announcements: port %d is taken (another copy of the game on this device?)" % LAN_PORT)
 	_stun()
 	upnp_thread = Thread.new()
 	upnp_thread.start(_upnp.bind(udp.get_local_port()))
@@ -126,6 +141,18 @@ func close() -> void:
 	if bound:
 		udp.close()
 		bound = false
+	if lan_bound:
+		lan.close()
+		lan_bound = false
+
+# Lobbies announced on the local network recently: [code].
+func lan_codes() -> Array:
+	var now := Time.get_ticks_msec()
+	var out := []
+	for code in lan_lobbies.keys():
+		if now - lan_lobbies[code].seen <= LAN_FRESH_MS and code != lobby_code:
+			out.append(code)
+	return out
 
 func _stun() -> void:
 	stun_done = false
@@ -215,8 +242,16 @@ func join(code: int) -> bool:
 	joining_code = code
 	join_started_ms = Time.get_ticks_msec()
 	pending_host = Vector2i(ip_to_int(a[0]), a[1])
-	_send_raw(a[0], a[1], T_HELLO, _hello_payload())
+	_knock()
 	return true
+
+# A joining player knocks on the host's code address and, when the lobby was announced on this network, on its local
+# address too: whichever answers first is used.
+func _knock() -> void:
+	_send_raw(int_to_ip(pending_host.x), pending_host.y, T_HELLO, _hello_payload())
+	var l = lan_lobbies.get(joining_code)
+	if l and Time.get_ticks_msec() - l.seen <= LAN_FRESH_MS:
+		_send_raw(l.ip, l.port, T_HELLO, _hello_payload())
 
 func leave() -> void:
 	for id in peers.keys():
@@ -356,6 +391,23 @@ func poll() -> void:
 			continue
 		_on_packet(pkt[5], pkt.decode_s64(6), pkt.slice(14), ip, port)
 
+	# local network: lobby announcements in, ours out
+	while lan_bound and lan.get_available_packet_count() > 0:
+		var pkt := lan.get_packet()
+		var ip := lan.get_packet_ip()
+		if pkt.size() < 14 or pkt.decode_u32(0) != MAGIC or pkt[4] != VERSION or pkt[5] != T_BEACON:
+			continue
+		var info = bytes_to_var(pkt.slice(14))
+		if info is Dictionary and info.has("code") and pkt.decode_s64(6) != my_id:
+			lan_lobbies[int(info.code)] = {"ip": ip, "port": int(info.port), "seen": now,
+					"members": int(info.get("members", 1)), "limit": int(info.get("limit", 4))}
+	if is_host and lobby_code != 0 and now - last_beacon_ms >= BEACON_MS:
+		last_beacon_ms = now
+		var b := _header(T_BEACON)
+		b.append_array(var_to_bytes({"code": lobby_code, "port": udp.get_local_port(), "members": members.size(),
+				"limit": int(lobby_data.get("player_limit", "4"))}))
+		udp.set_dest_address("255.255.255.255", LAN_PORT)
+		udp.put_packet(b)
 	if not stun_done and stun_tries < 3 and now - stun_sent_ms > 1500:
 		_stun()
 	var knock := now - last_knock_ms >= 250
@@ -368,7 +420,7 @@ func poll() -> void:
 			joining_code = 0
 			join_result.emit(code, false)
 		elif knock:
-			_send_raw(int_to_ip(pending_host.x), pending_host.y, T_HELLO, _hello_payload())
+			_knock()
 	# host: punch toward entered player codes
 	for t in punch_targets.duplicate():
 		if now > t.until:

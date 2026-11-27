@@ -15,6 +15,9 @@ Install
 Play
   - Host: MULTIPLAYER > create a lobby > COPY LOBBY ID, and send that code to the others.
   - Others: copy the code, then JOIN WITH PASTED ID.
+  - If someone cannot get in: they find their own code (Switch: + > ONLINE > Show my code; PC: F7, which also copies
+    it), the host copies that code and presses F8 (Switch: + > ONLINE > let a player in), and they join again.
+  - Same network (LAN): SEARCH FOR LOBBIES lists the lobbies on your network; no code needed.
   - Everyone needs the same game version (the Switch pack is built from a Steam copy of the same version).
   - With the mod, PC players without it (and normal Steam lobbies) cannot join you.
   - A code contains your internet address: share it only with people you play with.

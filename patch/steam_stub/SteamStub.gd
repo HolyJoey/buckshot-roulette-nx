@@ -176,10 +176,21 @@ func joinLobby(id = 0) -> void:
 func leaveLobby(_id = 0) -> void:
 	net.leave()
 	lobby_id = 0
-func requestLobbyList() -> void: call_deferred("emit_signal", "lobby_match_list", [])
+# Lobby search: the lobbies announced on the local network (LAN). Online lobbies are joined with their code.
+func requestLobbyList() -> void:
+	net.open()
+	await get_tree().create_timer(1.5, true, false, true).timeout # announcements come every second
+	lobby_match_list.emit(net.lan_codes())
 func addRequestLobbyListDistanceFilter(_f = 0) -> void: pass
 func addRequestLobbyListResultCountFilter(_c = 0) -> void: pass
-func getLobbyData(_id = 0, key = "") -> String: return String(net.lobby_data.get(key, ""))
+func getLobbyData(id = 0, key = "") -> String:
+	var l = net.lan_lobbies.get(int(id))
+	if l and int(id) != lobby_id:
+		match String(key):
+			"member_count": return str(l.members)
+			"player_limit": return str(l.limit)
+		return ""
+	return String(net.lobby_data.get(key, ""))
 func setLobbyData(_id = 0, key = "", value = "") -> bool:
 	if not net.is_host:
 		return false
