@@ -6,8 +6,11 @@ Lets the PC game play multiplayer with the Switch port (and with other PCs that 
 Install
   1. In Steam: right-click Buckshot Roulette > Manage > Browse local files.
   2. Open the folder with the game's program ("Buckshot Roulette_windows" with Buckshot Roulette.exe, or
-     "Buckshot Roulette_linux").
-  3. Copy override.cfg and the nx_crossplay folder from this zip into it.
+     "Buckshot Roulette_linux") and copy override.cfg from this zip into it.
+  3. Copy the nx_crossplay folder from this zip into the game's user folder (it already exists if you have played):
+       Windows: %APPDATA%\Godot\app_userdata\Buckshot Roulette
+       Linux:   ~/.local/share/godot/app_userdata/Buckshot Roulette
+     (The game only loads extra scripts from there.)
 
 Play
   - Host: MULTIPLAYER > create a lobby > COPY LOBBY ID, and send that code to the others.
@@ -17,4 +20,4 @@ Play
   - A code contains your internet address: share it only with people you play with.
 
 Uninstall
-  Delete override.cfg and the nx_crossplay folder from the game folder.
+  Delete override.cfg from the game folder (and the nx_crossplay folder from the user folder).
