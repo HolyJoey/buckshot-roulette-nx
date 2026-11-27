@@ -16,6 +16,8 @@ func _init() -> void:
 		re.compile("(?<![A-Za-z0-9_])Steam\\.")
 		var code: String = s.source_code
 		var out := re.sub(code, "NxSteam.", true)
+		# COPY LOBBY ID also shows the code on screen (to type it on a Switch), besides copying it
+		out = out.replace('Console_Copypaste(tr("MP_UI LOBBY ID MESSAGE COPIED"))', 'Console_Copypaste(str(GlobalSteam.LOBBY_ID))')
 		if out != code:
 			s.source_code = out
 			if s.reload() == OK:
