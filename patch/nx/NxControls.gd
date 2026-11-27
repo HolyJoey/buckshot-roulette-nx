@@ -93,15 +93,23 @@ func _selectable(c) -> bool:
 		return false
 	return !(c is BaseButton and c.disabled)
 
+# Nodes with a given script in the current scene, looked up once per scene (searching the whole scene, about 2000
+# nodes, on every button press cost frames on the Switch).
+var found_cache := {} # script name -> [scene instance id, [nodes]]
+
 func _find_scripts(script_name: String) -> Array:
-	var found := []
 	var scene := get_tree().current_scene
 	if scene == null:
-		return found
+		return []
+	var c = found_cache.get(script_name)
+	if c and c[0] == scene.get_instance_id():
+		return c[1].filter(func(n): return is_instance_valid(n))
+	var found := []
 	for n in scene.find_children("*", "", true, false):
 		var sc = n.get_script()
 		if sc and sc.resource_path.ends_with("/" + script_name):
 			found.append(n)
+	found_cache[script_name] = [scene.get_instance_id(), found]
 	return found
 
 func _find_script(script_name: String) -> Node:

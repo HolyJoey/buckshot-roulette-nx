@@ -164,6 +164,9 @@ func createLobby(_type = 0, _max = 2) -> void:
 	_sync_ids()
 	net.leave()
 	lobby_id = 0
+	if not net.open():
+		call_deferred("emit_signal", "lobby_created", 2, 0) # no network: the game shows its own error
+		return
 	net.host()
 
 func joinLobby(id = 0) -> void:

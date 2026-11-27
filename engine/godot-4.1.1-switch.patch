@@ -8913,10 +8913,10 @@ index 0000000..79e2579
 +} // extern "C"
 diff --git a/platform/switch/godot_switch.cpp b/platform/switch/godot_switch.cpp
 new file mode 100644
-index 0000000..c7c9ac1
+index 0000000..e6b6273
 --- /dev/null
 +++ b/platform/switch/godot_switch.cpp
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,120 @@
 +#include "os_switch.h"
 +
 +#include "main/main.h"
@@ -8937,11 +8937,13 @@ index 0000000..c7c9ac1
 +size_t __nx_heap_size = 0;
 +}
 +
++// Sockets stay on for the whole run: multiplayer (and the nxlink log, when a host is listening) needs them.
++static bool sockets_ok = false;
++
 +extern "C" void userAppInit(void) {
-+	socketInitializeDefault();
-+	nxlink_sock = nxlinkStdio();
-+	if (nxlink_sock < 0) {
-+		socketExit();
++	sockets_ok = R_SUCCEEDED(socketInitializeDefault());
++	if (sockets_ok) {
++		nxlink_sock = nxlinkStdio();
 +	}
 +	setsysInitialize();
 +	setInitialize();
@@ -8952,6 +8954,8 @@ index 0000000..c7c9ac1
 +	setsysExit();
 +	if (nxlink_sock >= 0) {
 +		close(nxlink_sock);
++	}
++	if (sockets_ok) {
 +		socketExit();
 +	}
 +}
@@ -9502,6 +9506,144 @@ index 0000000..559a8c2
 +// miniupnpc (UPnP) asks for interface names only for IPv6 scope ids, which the Switch's IPv4 network never has.
 +unsigned int if_nametoindex(const char *ifname) { (void)ifname; return 0; }
 +char *if_indextoname(unsigned int ifindex, char *ifname) { (void)ifindex; (void)ifname; return NULL; }
+diff --git a/scene/main/scene_tree.cpp b/scene/main/scene_tree.cpp
+index 9a7f34d..355126d 100644
+--- a/scene/main/scene_tree.cpp
++++ b/scene/main/scene_tree.cpp
+@@ -483,6 +483,31 @@ bool SceneTree::physics_process(double p_time) {
+ 	return _quit;
+ }
+ 
++#ifdef HORIZON_ENABLED
++// Switch port: where a slow frame's script time goes. The slowest nodes of the frame (process and physics process),
++// logged with the frame's phases when the frame took long (SceneTree::process).
++struct NxNodeTime {
++	ObjectID id;
++	uint64_t usec = 0;
++	bool physics = false;
++};
++static NxNodeTime nx_slowest[6];
++static void nx_note_node(Node *p_node, uint64_t p_usec, bool p_physics) {
++	if (p_usec < 300) {
++		return;
++	}
++	int lowest = 0;
++	for (int i = 1; i < 6; i++) {
++		if (nx_slowest[i].usec < nx_slowest[lowest].usec) {
++			lowest = i;
++		}
++	}
++	if (p_usec > nx_slowest[lowest].usec) {
++		nx_slowest[lowest] = { p_node->get_instance_id(), p_usec, p_physics };
++	}
++}
++#endif
++
+ bool SceneTree::process(double p_time) {
+ 	root_lock++;
+ 
+@@ -499,29 +524,73 @@ bool SceneTree::process(double p_time) {
+ 		}
+ 	}
+ 
++#ifdef HORIZON_ENABLED
++	uint64_t nx_t[8];
++	nx_t[0] = OS::get_singleton()->get_ticks_usec();
++#endif
+ 	emit_signal(SNAME("process_frame"));
+ 
+ 	MessageQueue::get_singleton()->flush(); //small little hack
++#ifdef HORIZON_ENABLED
++	nx_t[1] = OS::get_singleton()->get_ticks_usec();
++#endif
+ 
+ 	flush_transform_notifications();
+ 
+ 	_process(false);
++#ifdef HORIZON_ENABLED
++	nx_t[2] = OS::get_singleton()->get_ticks_usec();
++#endif
+ 
+ 	_flush_ugc();
+ 	MessageQueue::get_singleton()->flush(); //small little hack
+ 	flush_transform_notifications(); //transforms after world update, to avoid unnecessary enter/exit notifications
++#ifdef HORIZON_ENABLED
++	nx_t[3] = OS::get_singleton()->get_ticks_usec();
++#endif
+ 
+ 	root_lock--;
+ 
+ 	_flush_delete_queue();
+ 
+ 	process_timers(p_time, false); //go through timers
++#ifdef HORIZON_ENABLED
++	nx_t[4] = OS::get_singleton()->get_ticks_usec();
++#endif
+ 
+ 	process_tweens(p_time, false);
+ 
+ 	flush_transform_notifications(); //additional transforms after timers update
+ 
+ 	_call_idle_callbacks();
++#ifdef HORIZON_ENABLED
++	nx_t[5] = OS::get_singleton()->get_ticks_usec();
++	// The slowest nodes of physics frames run since the last idle frame are included (physics runs before process).
++	if (nx_t[5] - nx_t[0] > 30000) {
++		String top;
++		for (int i = 0; i < 6; i++) {
++			if (nx_slowest[i].usec == 0) {
++				continue;
++			}
++			Object *o = ObjectDB::get_instance(nx_slowest[i].id);
++			Node *nd = Object::cast_to<Node>(o);
++			String what = nd ? String(nd->get_name()) : String("?");
++			if (nd && nd->get_script_instance()) {
++				Ref<Script> sc = nd->get_script();
++				if (sc.is_valid()) {
++					what += " (" + sc->get_path().get_file() + ")";
++				}
++			}
++			top += vformat(" | %s %s %.1f ms", what, nx_slowest[i].physics ? "physics" : "process", nx_slowest[i].usec / 1000.0);
++		}
++		print_line(vformat("[nx scripts] %.1f ms: signal+deferred %.1f, process %.1f, deferred %.1f, timers %.1f, tweens %.1f%s",
++				(nx_t[5] - nx_t[0]) / 1000.0, (nx_t[1] - nx_t[0]) / 1000.0, (nx_t[2] - nx_t[1]) / 1000.0, (nx_t[3] - nx_t[2]) / 1000.0,
++				(nx_t[4] - nx_t[3]) / 1000.0, (nx_t[5] - nx_t[4]) / 1000.0, top));
++	}
++	for (int i = 0; i < 6; i++) {
++		nx_slowest[i] = NxNodeTime();
++	}
++#endif
+ 
+ #ifdef TOOLS_ENABLED
+ #ifndef _3D_DISABLED
+@@ -890,6 +959,7 @@ bool SceneTree::is_paused() const {
+ 	return paused;
+ }
+ 
++
+ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
+ 	// When reading this function, keep in mind that this code must work in a way where
+ 	// if any node is removed, this needs to continue working.
+@@ -931,6 +1001,9 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
+ 			continue;
+ 		}
+ 
++#ifdef HORIZON_ENABLED
++		const uint64_t nx_t0 = OS::get_singleton()->get_ticks_usec();
++#endif
+ 		if (p_physics) {
+ 			if (n->is_physics_processing_internal()) {
+ 				n->notification(Node::NOTIFICATION_INTERNAL_PHYSICS_PROCESS);
+@@ -946,6 +1019,9 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
+ 				n->notification(Node::NOTIFICATION_PROCESS);
+ 			}
+ 		}
++#ifdef HORIZON_ENABLED
++		nx_note_node(n, OS::get_singleton()->get_ticks_usec() - nx_t0, p_physics);
++#endif
+ 	}
+ 
+ 	p_group->call_queue.flush(); // Flush messages also after processing (for potential deferred calls).
 diff --git a/servers/rendering/shader_compiler.cpp b/servers/rendering/shader_compiler.cpp
 index 1515ed3..b346fe5 100644
 --- a/servers/rendering/shader_compiler.cpp

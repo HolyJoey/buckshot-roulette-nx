@@ -154,6 +154,10 @@ func lan_codes() -> Array:
 			out.append(code)
 	return out
 
+# STUN servers are looked up without blocking (a name lookup can take seconds, or time out without a connection):
+# the requests go out from poll() once the addresses are known.
+var stun_lookups := [] # [[queue id, port]]
+
 func _stun() -> void:
 	stun_done = false
 	stun_sent_ms = Time.get_ticks_msec()
@@ -161,13 +165,28 @@ func _stun() -> void:
 	stun_tid = PackedByteArray()
 	for i in 12:
 		stun_tid.append(randi() % 256)
-	var req := PackedByteArray([0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42])
-	req.append_array(stun_tid)
-	for s in STUN_SERVERS:
-		var ip := IP.resolve_hostname(s[0], IP.TYPE_IPV4)
-		if ip != "":
-			udp.set_dest_address(ip, s[1])
-			udp.put_packet(req)
+	for sl in stun_lookups:
+		IP.erase_resolve_item(sl[0])
+	stun_lookups.clear()
+	for srv in STUN_SERVERS:
+		var q := IP.resolve_hostname_queue_item(srv[0], IP.TYPE_IPV4)
+		if q != IP.RESOLVER_INVALID_ID:
+			stun_lookups.append([q, srv[1]])
+
+func _stun_poll() -> void:
+	for sl in stun_lookups.duplicate():
+		var st := IP.get_resolve_item_status(sl[0])
+		if st == IP.RESOLVER_STATUS_WAITING:
+			continue
+		if st == IP.RESOLVER_STATUS_DONE:
+			var ip := IP.get_resolve_item_address(sl[0])
+			if ip != "" and not stun_done:
+				var req := PackedByteArray([0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42])
+				req.append_array(stun_tid)
+				udp.set_dest_address(ip, sl[1])
+				udp.put_packet(req)
+		IP.erase_resolve_item(sl[0])
+		stun_lookups.erase(sl)
 
 # A STUN binding response: the XOR-MAPPED-ADDRESS (or MAPPED-ADDRESS) is this socket's address on the internet.
 func _on_stun(p: PackedByteArray) -> bool:
@@ -408,7 +427,8 @@ func poll() -> void:
 				"limit": int(lobby_data.get("player_limit", "4"))}))
 		udp.set_dest_address("255.255.255.255", LAN_PORT)
 		udp.put_packet(b)
-	if not stun_done and stun_tries < 3 and now - stun_sent_ms > 1500:
+	_stun_poll()
+	if not stun_done and stun_tries < 3 and now - stun_sent_ms > 3000 and stun_lookups.is_empty():
 		_stun()
 	var knock := now - last_knock_ms >= 250
 	if knock:
