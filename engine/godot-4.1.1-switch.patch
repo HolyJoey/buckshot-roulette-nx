@@ -9067,10 +9067,10 @@ index 0000000..4f38124
 +#endif
 diff --git a/platform/switch/nx_saltynx.cpp b/platform/switch/nx_saltynx.cpp
 new file mode 100644
-index 0000000..865bf97
+index 0000000..2992552
 --- /dev/null
 +++ b/platform/switch/nx_saltynx.cpp
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,171 @@
 +/**************************************************************************/
 +/*  nx_saltynx.cpp                                                        */
 +/**************************************************************************/
@@ -9086,6 +9086,7 @@ index 0000000..865bf97
 +
 +#include <cstddef>
 +#include <cstdint>
++#include <cstdio>
 +#include <cstring>
 +
 +namespace {
@@ -9163,7 +9164,9 @@ index 0000000..865bf97
 +	}
 +	tried = true;
 +	Handle port = INVALID_HANDLE;
-+	if (R_FAILED(svcConnectToNamedPort(&port, "SaltySD"))) {
++	Result prc = svcConnectToNamedPort(&port, "SaltySD");
++	if (R_FAILED(prc)) {
++		printf("[nx saltynx] no SaltyNX (port: 0x%x)\n", prc);
 +		return; // no SaltyNX
 +	}
 +	Service s;
@@ -9184,11 +9187,13 @@ index 0000000..865bf97
 +	serviceDispatch(&s, CMD_END_SESSION, .in_send_pid = true);
 +	serviceClose(&s);
 +
++	printf("[nx saltynx] shared memory handle: rc 0x%x, reserved offset %lld\n", rc, (long long)(offset == UINT64_MAX ? -1 : (long long)offset));
 +	if (R_FAILED(rc) || shm == INVALID_HANDLE) {
 +		return;
 +	}
 +	shmemLoadRemote(&shmem, shm, SHMEM_SIZE, Perm_Rw);
 +	if (R_FAILED(shmemMap(&shmem))) {
++		printf("[nx saltynx] could not map the shared memory\n");
 +		shmemClose(&shmem);
 +		return;
 +	}
@@ -9204,6 +9209,7 @@ index 0000000..865bf97
 +		block->magic = MAGIC;
 +	}
 +	block->api = 2; // NX-FPS: 1 NVN, 2 EGL, 3 Vulkan; this game presents through the port's EGL layer
++	printf("[nx saltynx] publishing FPS in the block at offset %ld\n", (long)((uint8_t *)block - base));
 +}
 +
 +void nx_saltynx_frame() {
@@ -9232,6 +9238,7 @@ index 0000000..865bf97
 +		frames_this_second = 0;
 +		second_start = now;
 +	}
++	block->magic = MAGIC; // SaltyNX clears the page (but its first word) when it sees a new application start
 +	block->frame_number = ++frame_number;
 +	block->plugin_active = true; // Status Monitor clears it to check that the game is still running
 +}
