@@ -60,6 +60,9 @@ func start():
 	root_disable_3d = get_tree().root.disable_3d
 	get_tree().root.disable_3d = true
 	t0 = Time.get_ticks_msec()
+	# The engine compiles every variant of a new material only while this is set (otherwise just the ones drawn), so
+	# the cache also covers the passes the warm-up does not draw itself.
+	ProjectSettings.set_setting("nx/shader_compile_all", true)
 	lbl.text = "Preparing shaders (first start only)..."
 
 # ---------------- collecting (data only) ----------------
@@ -349,6 +352,7 @@ func begin():
 
 func _finish():
 	print("[nx warmup] done in %.1f s" % ((Time.get_ticks_msec() - t0) / 1000.0))
+	ProjectSettings.set_setting("nx/shader_compile_all", false)
 	stage = Stage.IDLE
 	get_tree().root.disable_3d = root_disable_3d
 	get_tree().paused = false

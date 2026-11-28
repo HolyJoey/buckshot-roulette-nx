@@ -21,6 +21,11 @@ const NEXT := {
 	"heaven": ["res://scenes/death.tscn"],
 	"win": ["res://scenes/menu.tscn"],
 }
+# Kept if already loaded, though not loaded there: the lobby is usually left back to the menu and "Start", and the game
+# scene takes ~25 s to load again. (Not in a multiplayer match: memory for both.)
+const KEEP := {
+	"mp_lobby": ["res://scenes/main.tscn"],
+}
 var verbose := false
 var loaded := {} # path -> PackedScene, kept so the cache holds it until the game uses it
 var pending: Array = [] # paths requested on the worker thread
@@ -60,8 +65,9 @@ func _on_scene(scene: Node):
 	scene_name = scene.name
 	lbl.visible = false
 	var next: Array = NEXT.get(scene_name, [])
+	var keep: Array = KEEP.get(scene_name, [])
 	for path in loaded.keys():
-		if !(path in next):
+		if !(path in next) and !(path in keep):
 			loaded.erase(path) # the cache frees it once nothing uses it
 	for path in next:
 		if adopted.has(path):

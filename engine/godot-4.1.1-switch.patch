@@ -580,10 +580,14 @@ index 9709d6b..10cf1d0 100644
  		static_assert(sizeof(TonemapUBO) % 16 == 0, "Tonemap UBO size must be a multiple of 16 bytes");
  
 diff --git a/drivers/gles3/shader_gles3.cpp b/drivers/gles3/shader_gles3.cpp
-index 29e9ada..9325742 100644
+index 29e9ada..db17e9e 100644
 --- a/drivers/gles3/shader_gles3.cpp
 +++ b/drivers/gles3/shader_gles3.cpp
-@@ -36,6 +36,8 @@
+@@ -33,9 +33,12 @@
+ #ifdef GLES3_ENABLED
+ 
+ #include "core/io/compression.h"
++#include "core/config/project_settings.h"
  #include "core/io/dir_access.h"
  #include "core/io/file_access.h"
  
@@ -592,7 +596,7 @@ index 29e9ada..9325742 100644
  static String _mkid(const String &p_id) {
  	String id = "m_" + p_id.replace("__", "_dus_");
  	return id.replace("__", "_dus_"); //doubleunderscore is reserved in glsl
-@@ -288,6 +290,7 @@ void ShaderGLES3::_compile_specialization(Version::Specialization &spec, uint32_
+@@ -288,6 +291,7 @@ void ShaderGLES3::_compile_specialization(Version::Specialization &spec, uint32_
  	spec.id = glCreateProgram();
  	spec.ok = false;
  	GLint status;
@@ -600,7 +604,7 @@ index 29e9ada..9325742 100644
  
  	//vertex stage
  	{
-@@ -296,6 +299,7 @@ void ShaderGLES3::_compile_specialization(Version::Specialization &spec, uint32_
+@@ -296,6 +300,7 @@ void ShaderGLES3::_compile_specialization(Version::Specialization &spec, uint32_
  
  		spec.vert_id = glCreateShader(GL_VERTEX_SHADER);
  		String builder_string = builder.as_string();
@@ -608,7 +612,7 @@ index 29e9ada..9325742 100644
  		CharString cs = builder_string.utf8();
  		const char *cstr = cs.ptr();
  		glShaderSource(spec.vert_id, 1, &cstr, nullptr);
-@@ -344,6 +348,7 @@ void ShaderGLES3::_compile_specialization(Version::Specialization &spec, uint32_
+@@ -344,6 +349,7 @@ void ShaderGLES3::_compile_specialization(Version::Specialization &spec, uint32_
  
  		spec.frag_id = glCreateShader(GL_FRAGMENT_SHADER);
  		String builder_string = builder.as_string();
@@ -616,7 +620,7 @@ index 29e9ada..9325742 100644
  		CharString cs = builder_string.utf8();
  		const char *cstr = cs.ptr();
  		glShaderSource(spec.frag_id, 1, &cstr, nullptr);
-@@ -404,6 +409,31 @@ void ShaderGLES3::_compile_specialization(Version::Specialization &spec, uint32_
+@@ -404,6 +410,31 @@ void ShaderGLES3::_compile_specialization(Version::Specialization &spec, uint32_
  		}
  	}
  
@@ -648,7 +652,7 @@ index 29e9ada..9325742 100644
  	glLinkProgram(spec.id);
  
  	glGetProgramiv(spec.id, GL_LINK_STATUS, &status);
-@@ -592,6 +622,21 @@ bool ShaderGLES3::_load_from_cache(Version *p_version) {
+@@ -592,6 +623,21 @@ bool ShaderGLES3::_load_from_cache(Version *p_version) {
  #endif // WEB_ENABLED
  }
  
@@ -670,17 +674,27 @@ index 29e9ada..9325742 100644
  void ShaderGLES3::_save_to_cache(Version *p_version) {
  #ifdef WEB_ENABLED // not supported in webgl
  	return;
-@@ -671,6 +716,9 @@ void ShaderGLES3::_initialize_version(Version *p_version) {
+@@ -671,6 +717,19 @@ void ShaderGLES3::_initialize_version(Version *p_version) {
  		return;
  	}
  	p_version->variants.reserve(variant_count);
 +#ifdef HORIZON_ENABLED
++	// Switch: outside the shader warm-up, a material that is not in the cache compiles only the variants it is drawn
++	// with, when it is drawn (_version_bind_shader), instead of all of them up front: one uncached material after the
++	// dealer's death took 6 s here (8 variants), the one it needed takes about 0.5 s. The warm-up (nx/NxWarmup.gd sets
++	// nx/shader_compile_all) still compiles every variant, so its cache covers the passes it does not draw itself.
++	if (!ProjectSettings::get_singleton()->get_setting("nx/shader_compile_all", false).booleanize()) {
++		for (int i = 0; i < variant_count; i++) {
++			p_version->variants.push_back(OAHashMap<uint64_t, Version::Specialization>());
++		}
++		return;
++	}
 +	const uint64_t nx_t0 = OS::get_singleton()->get_ticks_usec();
 +#endif
  	for (int i = 0; i < variant_count; i++) {
  		OAHashMap<uint64_t, Version::Specialization> variant;
  		p_version->variants.push_back(variant);
-@@ -678,6 +726,9 @@ void ShaderGLES3::_initialize_version(Version *p_version) {
+@@ -678,6 +737,9 @@ void ShaderGLES3::_initialize_version(Version *p_version) {
  		_compile_specialization(spec, i, p_version, specialization_default_mask);
  		p_version->variants[i].insert(specialization_default_mask, spec);
  	}
@@ -690,7 +704,7 @@ index 29e9ada..9325742 100644
  	_save_to_cache(p_version);
  }
  
-@@ -704,6 +755,14 @@ void ShaderGLES3::version_set_code(RID p_version, const HashMap<String, String>
+@@ -704,6 +766,14 @@ void ShaderGLES3::version_set_code(RID p_version, const HashMap<String, String>
  	if (p_initialize) {
  		_initialize_version(version);
  	}
@@ -705,7 +719,7 @@ index 29e9ada..9325742 100644
  }
  
  bool ShaderGLES3::version_is_valid(RID p_version) {
-@@ -774,6 +833,16 @@ void ShaderGLES3::initialize(const String &p_general_defines, int p_base_texture
+@@ -774,6 +844,16 @@ void ShaderGLES3::initialize(const String &p_general_defines, int p_base_texture
  
  void ShaderGLES3::set_shader_cache_dir(const String &p_dir) {
  	shader_cache_dir = p_dir;
@@ -2672,10 +2686,10 @@ index 0000000..17af8e6
 +} // namespace dkgl
 diff --git a/platform/switch/dkgl/dkgl_core.cpp b/platform/switch/dkgl/dkgl_core.cpp
 new file mode 100644
-index 0000000..f89aa29
+index 0000000..028335c
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_core.cpp
-@@ -0,0 +1,526 @@
+@@ -0,0 +1,533 @@
 +/**************************************************************************/
 +/*  dkgl_core.cpp                                                         */
 +/**************************************************************************/
@@ -3092,6 +3106,12 @@ index 0000000..f89aa29
 +static uint64_t last_present_ns = 0;
 +static constexpr uint64_t HITCH_MS = 50;
 +
++} // namespace dkgl
++// Game logic time of this frame (SceneTree process + physics), added up by scene/main/scene_tree.cpp: the slow-frame
++// log separates it from the renderer's own preparation (culling, draw lists) in "before first draw".
++extern "C" uint64_t nx_frame_tree_usec = 0;
++namespace dkgl {
++
 +static void log_hitch() {
 +	const uint64_t now = armTicksToNs(armGetSystemTick());
 +	const uint64_t ms = last_present_ns ? (now - last_present_ns) / 1000000 : 0;
@@ -3100,14 +3120,15 @@ index 0000000..f89aa29
 +	last_present_ns = now;
 +	if (ms >= HITCH_MS && frames_presented > 2) {
 +		const Hitch &h = hitch;
-+		log("slow frame %u: %llu ms (before first draw %llu ms, rendering %llu ms) | compiled %u programs in %llu ms, %u from cache | uploads %u (%llu KB) | new images %u (%llu KB) | "
++		log("slow frame %u: %llu ms (before first draw %llu ms, of it game logic %llu ms; rendering %llu ms) | compiled %u programs in %llu ms, %u from cache | uploads %u (%llu KB) | new images %u (%llu KB) | "
 +			"buffer copies %u (%llu KB) | GPU waits %u (%llu ms) | mipmaps %u | draws %u | full barriers %u | waited for GPU %llu ms | "
 +			"last texture update %ux%u fmt 0x%x",
-+				frames_presented, (unsigned long long)ms, (unsigned long long)logic_ms, (unsigned long long)render_ms, h.compiles, (unsigned long long)(h.compile_us / 1000), h.binaries, h.uploads,
++				frames_presented, (unsigned long long)ms, (unsigned long long)logic_ms, (unsigned long long)(nx_frame_tree_usec / 1000), (unsigned long long)render_ms, h.compiles, (unsigned long long)(h.compile_us / 1000), h.binaries, h.uploads,
 +				(unsigned long long)(h.upload_bytes >> 10), h.images, (unsigned long long)(h.image_bytes >> 10), h.renames,
 +				(unsigned long long)(h.rename_bytes >> 10), h.waits, (unsigned long long)(h.wait_us / 1000), h.mipmaps, stats.draws,
 +				h.full_barriers, (unsigned long long)(h.gpu_wait_us / 1000), h.last_update_w, h.last_update_h, h.last_update_fmt);
 +	}
++	nx_frame_tree_usec = 0;
 +	hitch = Hitch();
 +}
 +
@@ -9736,10 +9757,31 @@ index 0000000..559a8c2
 +unsigned int if_nametoindex(const char *ifname) { (void)ifname; return 0; }
 +char *if_indextoname(unsigned int ifindex, char *ifname) { (void)ifindex; (void)ifname; return NULL; }
 diff --git a/scene/main/scene_tree.cpp b/scene/main/scene_tree.cpp
-index 9a7f34d..355126d 100644
+index 9a7f34d..e5f8ffc 100644
 --- a/scene/main/scene_tree.cpp
 +++ b/scene/main/scene_tree.cpp
-@@ -483,6 +483,31 @@ bool SceneTree::physics_process(double p_time) {
+@@ -449,7 +449,14 @@ void SceneTree::initialize() {
+ 	MainLoop::initialize();
+ }
+ 
++#ifdef HORIZON_ENABLED
++extern "C" uint64_t nx_frame_tree_usec; // platform/switch/dkgl/dkgl_core.cpp: game logic time of the frame
++#endif
++
+ bool SceneTree::physics_process(double p_time) {
++#ifdef HORIZON_ENABLED
++	const uint64_t nx_phys_t0 = OS::get_singleton()->get_ticks_usec();
++#endif
+ 	root_lock++;
+ 
+ 	current_frame++;
+@@ -480,9 +487,37 @@ bool SceneTree::physics_process(double p_time) {
+ 	_flush_delete_queue();
+ 	_call_idle_callbacks();
+ 
++#ifdef HORIZON_ENABLED
++	nx_frame_tree_usec += OS::get_singleton()->get_ticks_usec() - nx_phys_t0;
++#endif
  	return _quit;
  }
  
@@ -9771,7 +9813,7 @@ index 9a7f34d..355126d 100644
  bool SceneTree::process(double p_time) {
  	root_lock++;
  
-@@ -499,29 +524,73 @@ bool SceneTree::process(double p_time) {
+@@ -499,29 +534,74 @@ bool SceneTree::process(double p_time) {
  		}
  	}
  
@@ -9816,6 +9858,7 @@ index 9a7f34d..355126d 100644
  	_call_idle_callbacks();
 +#ifdef HORIZON_ENABLED
 +	nx_t[5] = OS::get_singleton()->get_ticks_usec();
++	nx_frame_tree_usec += nx_t[5] - nx_t[0];
 +	// The slowest nodes of physics frames run since the last idle frame are included (physics runs before process).
 +	if (nx_t[5] - nx_t[0] > 30000) {
 +		String top;
@@ -9845,7 +9888,7 @@ index 9a7f34d..355126d 100644
  
  #ifdef TOOLS_ENABLED
  #ifndef _3D_DISABLED
-@@ -890,6 +959,7 @@ bool SceneTree::is_paused() const {
+@@ -890,6 +970,7 @@ bool SceneTree::is_paused() const {
  	return paused;
  }
  
@@ -9853,7 +9896,7 @@ index 9a7f34d..355126d 100644
  void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
  	// When reading this function, keep in mind that this code must work in a way where
  	// if any node is removed, this needs to continue working.
-@@ -931,6 +1001,9 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
+@@ -931,6 +1012,9 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
  			continue;
  		}
  
@@ -9863,7 +9906,7 @@ index 9a7f34d..355126d 100644
  		if (p_physics) {
  			if (n->is_physics_processing_internal()) {
  				n->notification(Node::NOTIFICATION_INTERNAL_PHYSICS_PROCESS);
-@@ -946,6 +1019,9 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
+@@ -946,6 +1030,9 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
  				n->notification(Node::NOTIFICATION_PROCESS);
  			}
  		}
