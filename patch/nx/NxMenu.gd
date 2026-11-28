@@ -542,22 +542,20 @@ func _splatter_test():
 	for i in 10:
 		await get_tree().process_frame
 	get_viewport().get_texture().get_image().save_png(dir + "/splat_before.png")
-	var old_t := g.transparency
-	var m = g.material_override
-	g.transparency = 0.2
-	# The kill shot shows all four layers in turn and keeps the last one while it fades; two are VRAM-compressed (DXT1).
-	for i in shooter.splatters.size():
-		var tex: Texture2D = shooter.splatters[i]
-		m.set("albedo_texture", tex)
-		for f in 10:
+	# The game's own kill-shot sequence (slow motion, the four layers, the fade animation), screenshots at set times.
+	shooter.timescale.BeginTimeScaleLerp(.2, 1.0)
+	shooter.BloodSplatter()
+	var t0 := Time.get_ticks_msec()
+	for at in [500, 1000, 1500, 2500]:
+		while Time.get_ticks_msec() - t0 < at:
 			await get_tree().process_frame
-		var img := tex.get_image()
-		print("[nx splat] layer %d: %s %dx%d image format %d | plane visible %s transparency %.2f, material mode %d alpha %.2f blend %d" % [i,
-				tex.resource_path, tex.get_width(), tex.get_height(), img.get_format() if img else -1, g.is_visible_in_tree(),
-				g.transparency, m.transparency, m.albedo_color.a, m.blend_mode])
-		get_viewport().get_texture().get_image().save_png(dir + "/splat_layer%d.png" % i)
-	g.transparency = old_t
-	print("[nx splat] saved splat_before.png and splat_layer0-3.png")
+		var m = g.material_override
+		var ap: AnimationPlayer = shooter.anim_splatter
+		print("[nx splat] %d ms: time %.2fx transparency %.2f | %s mode %d alpha %.2f | anim '%s' at %.2f playing %s | visible %s" % [at, Engine.time_scale,
+				g.transparency, m.albedo_texture.resource_path.get_file() if m.albedo_texture else "none", m.transparency, m.albedo_color.a,
+				ap.current_animation, ap.current_animation_position if ap.is_playing() else -1.0, ap.is_playing(), g.is_visible_in_tree()])
+		get_viewport().get_texture().get_image().save_png(dir + "/splat_flow_%d.png" % at)
+	print("[nx splat] saved splat_before.png and splat_flow_*.png")
 
 func _run_bench():
 	if bench != null or !ResourceLoader.exists("res://nx/NxBench.gd"):
