@@ -575,7 +575,7 @@ index 9709d6b..10cf1d0 100644
  		static_assert(sizeof(TonemapUBO) % 16 == 0, "Tonemap UBO size must be a multiple of 16 bytes");
  
 diff --git a/drivers/gles3/shader_gles3.cpp b/drivers/gles3/shader_gles3.cpp
-index 29e9ada..6d76523 100644
+index 29e9ada..0311631 100644
 --- a/drivers/gles3/shader_gles3.cpp
 +++ b/drivers/gles3/shader_gles3.cpp
 @@ -36,6 +36,8 @@
@@ -643,7 +643,41 @@ index 29e9ada..6d76523 100644
  	glLinkProgram(spec.id);
  
  	glGetProgramiv(spec.id, GL_LINK_STATUS, &status);
-@@ -774,6 +804,16 @@ void ShaderGLES3::initialize(const String &p_general_defines, int p_base_texture
+@@ -592,6 +622,18 @@ bool ShaderGLES3::_load_from_cache(Version *p_version) {
+ #endif // WEB_ENABLED
+ }
+ 
++#ifdef HORIZON_ENABLED
++// Switch: a program compiled while the game runs is a hitch the shader warm-up missed. Log enough to find its material:
++// the shader class, variant, specialization bits and the start of the material's uniforms.
++void ShaderGLES3::_nx_log_compile(Version *p_version, int p_variant, uint64_t p_specialization, uint64_t p_usec) {
++	String u = String::utf8(p_version->uniforms.get_data()).replace("\n", " ").strip_edges();
++	if (u.length() > 160) {
++		u = u.substr(0, 160);
++	}
++	print_line(vformat("[nx shader] compiled %s variant %d spec 0x%x in %d ms | %s", name, p_variant, p_specialization, int(p_usec / 1000), u));
++}
++#endif
++
+ void ShaderGLES3::_save_to_cache(Version *p_version) {
+ #ifdef WEB_ENABLED // not supported in webgl
+ 	return;
+@@ -704,6 +746,14 @@ void ShaderGLES3::version_set_code(RID p_version, const HashMap<String, String>
+ 	if (p_initialize) {
+ 		_initialize_version(version);
+ 	}
++#ifdef HORIZON_ENABLED
++	else if (!shader_cache_dir.is_empty()) {
++		// Switch: load the material's cached programs now, while its scene loads (in the background or behind
++		// "Loading..."), instead of from the SD card on the first frame that draws it (a hitch in the middle of play).
++		// Without a cache file nothing happens here: compiling stays lazy.
++		_load_from_cache(version);
++	}
++#endif
+ }
+ 
+ bool ShaderGLES3::version_is_valid(RID p_version) {
+@@ -774,6 +824,16 @@ void ShaderGLES3::initialize(const String &p_general_defines, int p_base_texture
  
  void ShaderGLES3::set_shader_cache_dir(const String &p_dir) {
  	shader_cache_dir = p_dir;
@@ -660,6 +694,44 @@ index 29e9ada..6d76523 100644
  }
  
  void ShaderGLES3::set_shader_cache_save_compressed(bool p_enable) {
+diff --git a/drivers/gles3/shader_gles3.h b/drivers/gles3/shader_gles3.h
+index c095c41..6c08728 100644
+--- a/drivers/gles3/shader_gles3.h
++++ b/drivers/gles3/shader_gles3.h
+@@ -40,6 +40,9 @@
+ #include "core/templates/rid_owner.h"
+ #include "core/variant/variant.h"
+ #include "servers/rendering_server.h"
++#ifdef HORIZON_ENABLED
++#include "core/os/os.h"
++#endif
+ 
+ #ifdef GLES3_ENABLED
+ 
+@@ -171,6 +174,9 @@ private:
+ 	String _version_get_sha1(Version *p_version) const;
+ 	bool _load_from_cache(Version *p_version);
+ 	void _save_to_cache(Version *p_version);
++#ifdef HORIZON_ENABLED
++	void _nx_log_compile(Version *p_version, int p_variant, uint64_t p_specialization, uint64_t p_usec);
++#endif
+ 
+ 	const char **uniform_names = nullptr;
+ 	int uniform_count = 0;
+@@ -212,7 +218,13 @@ protected:
+ 			} else {
+ 				// Compile on the spot
+ 				Version::Specialization s;
++#ifdef HORIZON_ENABLED
++				const uint64_t nx_t0 = OS::get_singleton()->get_ticks_usec();
++#endif
+ 				_compile_specialization(s, p_variant, version, p_specialization);
++#ifdef HORIZON_ENABLED
++				_nx_log_compile(version, p_variant, p_specialization, OS::get_singleton()->get_ticks_usec() - nx_t0);
++#endif
+ 				version->variants[p_variant].insert(p_specialization, s);
+ 				spec = version->variants[p_variant].lookup_ptr(p_specialization);
+ 				_save_to_cache(version);
 diff --git a/drivers/gles3/shaders/scene.glsl b/drivers/gles3/shaders/scene.glsl
 index aa68feb..07e46fa 100644
 --- a/drivers/gles3/shaders/scene.glsl

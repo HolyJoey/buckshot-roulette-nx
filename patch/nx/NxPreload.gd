@@ -68,15 +68,24 @@ func _on_scene(scene: Node):
 			loaded[path] = adopted[path] # already in memory: nothing to read
 			if verbose:
 				print("[nx preload] %s taken over from the warm-up" % path)
-		if !loaded.has(path) and !(path in pending) and ResourceLoader.exists(path):
-			# One worker thread: with sub-threads, Godot 4.1 starts a system thread per sub-resource, more than the Switch
-			# allows an app, and the load then waits forever.
-			if ResourceLoader.load_threaded_request(path, "PackedScene", false) == OK:
-				pending.append(path)
+		if !loaded.has(path) and !(path in pending) and !(path in queued) and ResourceLoader.exists(path):
+			queued.append(path)
+	queued = queued.filter(func(p): return p in next)
 	adopted.clear() # what is not needed next is released
+	_start_next()
+
+# One load at a time, in NEXT's order (the likeliest scene first): two loads side by side both finish late.
+var queued: Array = []
+func _start_next():
+	while pending.is_empty() and !queued.is_empty():
+		var path: String = queued.pop_front()
+		# One worker thread: with sub-threads, Godot 4.1 starts a system thread per sub-resource, more than the Switch
+		# allows an app, and the load then waits forever.
+		if ResourceLoader.load_threaded_request(path, "PackedScene", false) == OK:
+			pending.append(path)
 
 func busy() -> bool:
-	return !pending.is_empty()
+	return !pending.is_empty() or !queued.is_empty()
 
 func show_loading():
 	lbl.visible = true
@@ -91,3 +100,4 @@ func _process(_delta):
 				print("[nx preload] %s ready" % path)
 		elif st == ResourceLoader.THREAD_LOAD_FAILED or st == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
 			pending.erase(path)
+	_start_next()
