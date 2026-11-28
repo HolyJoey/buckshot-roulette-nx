@@ -62,6 +62,11 @@ func _set_shadow_factor(l: Light3D):
 	if SHADOW_FACTORS.has(String(l.name)):
 		l.light_indirect_energy = SHADOW_FACTORS[String(l.name)]
 
+# Full-screen layers that read the screen (the multiplayer lobby's VHS effects sit on a CanvasLayer, without a
+# BackBufferCopy): DEV > screen filters switches them too.
+func _reads_screen(m: ShaderMaterial) -> bool:
+	return m.shader != null and m.shader.code.contains("hint_screen_texture")
+
 func _on_node_added(n: Node):
 	if _in_warmup(n):
 		if n is GeometryInstance3D:
@@ -70,7 +75,7 @@ func _on_node_added(n: Node):
 	var sc = n.get_script()
 	if n is GeometryInstance3D:
 		_collect_materials(n)
-	if n is CanvasItem and n.material is ShaderMaterial and n.get_parent() is BackBufferCopy:
+	if n is CanvasItem and n.material is ShaderMaterial and (n.get_parent() is BackBufferCopy or _reads_screen(n.material)):
 		filters[n.get_instance_id()] = [weakref(n), n.visible]
 		var path: String = n.material.shader.resource_path if n.material.shader else ""
 		if path == VIGNETTE_SHADER:
