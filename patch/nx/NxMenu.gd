@@ -680,8 +680,10 @@ func _process(delta):
 				int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
 				get_tree().current_scene.name if get_tree().current_scene else "-"])
 		spike_ms = 0.0
-	if real > 0.045 and now > 5.0:
+	# At most one line a second: each log line is an SD write, and near 45 ms frames a line per frame kept the game slow.
+	if real > 0.045 and now > 5.0 and now - spike_logged_at >= 1.0:
 		spike_ms = real * 1000.0
+		spike_logged_at = now
 	fps_acc += real
 	fps_frames += 1
 	win_script += Performance.get_monitor(Performance.TIME_PROCESS) + Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)
@@ -734,6 +736,7 @@ func _process(delta):
 
 # Logs where the game runs slowly (camera and position), to find the heavy scenes. At most every 2 s.
 var slow_logged_at := -100.0
+var spike_logged_at := -100.0
 var win_script := 0.0
 var script_ms := 0.0 # game logic (process + physics) per frame, averaged over the same 0.5 s as fps_value
 func _log_slow():

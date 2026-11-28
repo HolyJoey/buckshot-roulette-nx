@@ -2718,10 +2718,10 @@ index 0000000..17af8e6
 +} // namespace dkgl
 diff --git a/platform/switch/dkgl/dkgl_core.cpp b/platform/switch/dkgl/dkgl_core.cpp
 new file mode 100644
-index 0000000..028335c
+index 0000000..cbe1e09
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_core.cpp
-@@ -0,0 +1,533 @@
+@@ -0,0 +1,538 @@
 +/**************************************************************************/
 +/*  dkgl_core.cpp                                                         */
 +/**************************************************************************/
@@ -3150,7 +3150,12 @@ index 0000000..028335c
 +	const uint64_t logic_ms = (last_present_ns && hitch.first_draw_ns > last_present_ns) ? (hitch.first_draw_ns - last_present_ns) / 1000000 : 0;
 +	const uint64_t render_ms = hitch.first_draw_ns ? (now - hitch.first_draw_ns) / 1000000 : 0;
 +	last_present_ns = now;
-+	if (ms >= HITCH_MS && frames_presented > 2) {
++	// Each line is an SD card write that slows the next frame too: near 50 ms frames, logging every one kept the game
++	// slow. Plain slow frames at most once a second; compiles and long stalls always.
++	static uint64_t last_logged_ns = 0;
++	const bool notable = hitch.compiles > 0 || ms >= 150;
++	if (ms >= HITCH_MS && frames_presented > 2 && (notable || now - last_logged_ns >= 1000000000ull)) {
++		last_logged_ns = now;
 +		const Hitch &h = hitch;
 +		log("slow frame %u: %llu ms (before first draw %llu ms, of it game logic %llu ms; rendering %llu ms) | compiled %u programs in %llu ms, %u from cache | uploads %u (%llu KB) | new images %u (%llu KB) | "
 +			"buffer copies %u (%llu KB) | GPU waits %u (%llu ms) | mipmaps %u | draws %u | full barriers %u | waited for GPU %llu ms | "
@@ -6119,10 +6124,10 @@ index 0000000..72433e8
 +} // extern "C"
 diff --git a/platform/switch/dkgl/dkgl_programs.cpp b/platform/switch/dkgl/dkgl_programs.cpp
 new file mode 100644
-index 0000000..b01e707
+index 0000000..73044ab
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_programs.cpp
-@@ -0,0 +1,656 @@
+@@ -0,0 +1,715 @@
 +/**************************************************************************/
 +/*  dkgl_programs.cpp                                                     */
 +/**************************************************************************/
@@ -6134,6 +6139,7 @@ index 0000000..b01e707
 +#include <algorithm>
 +#include <cstdio>
 +#include <cstdlib>
++#include <sys/stat.h>
 +
 +namespace dkgl {
 +
@@ -6183,8 +6189,66 @@ index 0000000..b01e707
 +	job->out = uamlib::compile(job->stage, job->glsl->c_str());
 +}
 +
++// Compute variants (transform feedback, dkgl_feedback.cpp) are made at draw time and are not part of any GL program
++// binary, so Godot's shader cache never stores them: without this each one was compiled again every session, up to
++// ~0.9 s in the middle of play. Kept on the SD card by a hash of their GLSL and the compiler options.
++static const char *FEEDBACK_CACHE_DIR = "sdmc:/switch/buckshot_roulette/userdata/shader_cache/dkgl_feedback";
++
++static void feedback_cache_path(const std::string &glsl, char *path, size_t size) {
++	uint64_t h = 1469598103934665603ull; // FNV-1a
++	auto mix = [&](const void *data, size_t n) {
++		for (size_t i = 0; i < n; i++) {
++			h = (h ^ static_cast<const uint8_t *>(data)[i]) * 1099511628211ull;
++		}
++	};
++	const uint32_t meta[2] = { BINARY_VERSION, uam_options_word() };
++	mix(meta, sizeof(meta));
++	mix(glsl.data(), glsl.size());
++	snprintf(path, size, "%s/%016llx_%zu.dksh", FEEDBACK_CACHE_DIR, (unsigned long long)h, glsl.size());
++}
++
++static std::vector<uint8_t> compile_stage_uncached(uamlib::Stage stage, const std::string &glsl);
++
 +// uam (Mesa's parser and nv50_ir) recurses deeply: run it on a thread with an 8 MB stack.
 +std::vector<uint8_t> compile_stage(uamlib::Stage stage, const std::string &glsl) {
++	if (stage != uamlib::STAGE_COMPUTE) {
++		return compile_stage_uncached(stage, glsl);
++	}
++	char path[256];
++	feedback_cache_path(glsl, path, sizeof(path));
++	if (FILE *f = fopen(path, "rb")) {
++		std::vector<uint8_t> out;
++		fseek(f, 0, SEEK_END);
++		const long n = ftell(f);
++		fseek(f, 0, SEEK_SET);
++		if (n > 0 && n < (8 << 20)) {
++			out.resize(size_t(n));
++			if (fread(out.data(), 1, out.size(), f) != out.size()) {
++				out.clear();
++			}
++		}
++		fclose(f);
++		if (!out.empty()) {
++			hitch.binaries++; // counted with the program binaries in the slow-frame log
++			return out;
++		}
++	}
++	std::vector<uint8_t> out = compile_stage_uncached(stage, glsl);
++	if (!out.empty()) {
++		mkdir("sdmc:/switch/buckshot_roulette/userdata/shader_cache", 0777);
++		mkdir(FEEDBACK_CACHE_DIR, 0777);
++		if (FILE *f = fopen(path, "wb")) {
++			const bool ok = fwrite(out.data(), 1, out.size(), f) == out.size();
++			fclose(f);
++			if (!ok) {
++				remove(path);
++			}
++		}
++	}
++	return out;
++}
++
++static std::vector<uint8_t> compile_stage_uncached(uamlib::Stage stage, const std::string &glsl) {
 +	uam_options_word();
 +	const uint64_t t0 = armTicksToNs(armGetSystemTick());
 +	CompileJob job{ &glsl, stage, {} };

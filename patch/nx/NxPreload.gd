@@ -23,8 +23,13 @@ const NEXT := {
 }
 # Kept if already loaded, though not loaded there: the lobby is usually left back to the menu and "Start", and the game
 # scene takes ~25 s to load again. (Not in a multiplayer match: memory for both.)
+# The game scene is also kept while it runs and through death/heaven/win: dying reloads it from scratch otherwise
+# (45 s on the Switch before the revive).
 const KEEP := {
 	"mp_lobby": ["res://scenes/main.tscn"],
+	"main": ["res://scenes/main.tscn"],
+	"heaven": ["res://scenes/main.tscn"],
+	"win": ["res://scenes/main.tscn"],
 }
 var verbose := false
 var loaded := {} # path -> PackedScene, kept so the cache holds it until the game uses it
