@@ -9258,10 +9258,10 @@ index 0000000..4f38124
 +#endif
 diff --git a/platform/switch/nx_saltynx.cpp b/platform/switch/nx_saltynx.cpp
 new file mode 100644
-index 0000000..dcf4db1
+index 0000000..7b3aafb
 --- /dev/null
 +++ b/platform/switch/nx_saltynx.cpp
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,201 @@
 +/**************************************************************************/
 +/*  nx_saltynx.cpp                                                        */
 +/**************************************************************************/
@@ -9418,8 +9418,23 @@ index 0000000..dcf4db1
 +	printf("[nx saltynx] %s\n", status);
 +}
 +
++// Without a block yet (SaltyNX busy with Status Monitor at start, or started late), try again every ~4 s, up to
++// 30 times; each try is one short IPC round trip.
++static uint32_t retry_frames = 0, retries = 0;
++
 +void nx_saltynx_frame() {
 +	if (!block) {
++		if (retries < 30 && ++retry_frames >= 120 && strncmp(status, "no SaltyNX connection", 21) == 0) {
++			retry_frames = 0;
++			retries++;
++			tried = false;
++			nx_saltynx_init();
++			if (block) {
++				printf("[nx saltynx] connected on retry %u: %s\n", retries, status);
++			} else if (retries == 30) {
++				printf("[nx saltynx] gave up: %s\n", status);
++			}
++		}
 +		return;
 +	}
 +	const uint64_t now = armGetSystemTick();
