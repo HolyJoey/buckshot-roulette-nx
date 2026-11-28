@@ -657,6 +657,8 @@ func _input(event):
 		get_viewport().set_input_as_handled()
 
 # ---------------- dynamic resolution + overlay ----------------
+var settle_until := 0.0
+
 func _reset_dynamic():
 	miss_times.clear()
 	ok_time = 0.0
@@ -699,8 +701,13 @@ func _process(delta):
 		_log_slow()
 	if !dynamic or get_tree().paused:
 		return
+	if preload_node and preload_node.busy():
+		_reset_dynamic() # background loading uploads textures on this thread: its slow frames say nothing about the scale
+		return
 	var target := 1.0 / 30.0 if lock30 else 1.0 / 60.0
 	cooldown -= delta
+	if now < settle_until:
+		return # a scale change itself costs a slow frame or two (new 3D buffers): not a sign the new scale is too heavy
 	if delta > target * 1.25:
 		miss_times.append(now)
 		ok_time = 0.0
@@ -746,6 +753,7 @@ func _step(dir: int):
 	dyn_scale = sc
 	_set_scale(sc)
 	cooldown = 1.0
+	settle_until = now + 0.5
 	if verbose:
 		print("[nx menu] dynamic 3D scale -> %.2f" % sc)
 	if panel.visible:

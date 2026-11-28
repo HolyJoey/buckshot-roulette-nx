@@ -75,6 +75,9 @@ func _on_scene(scene: Node):
 				pending.append(path)
 	adopted.clear() # what is not needed next is released
 
+func busy() -> bool:
+	return !pending.is_empty()
+
 func show_loading():
 	lbl.visible = true
 
