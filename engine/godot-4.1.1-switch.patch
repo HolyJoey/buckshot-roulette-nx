@@ -9279,10 +9279,10 @@ index 0000000..4f38124
 +#endif
 diff --git a/platform/switch/nx_saltynx.cpp b/platform/switch/nx_saltynx.cpp
 new file mode 100644
-index 0000000..ba28d72
+index 0000000..779fcc1
 --- /dev/null
 +++ b/platform/switch/nx_saltynx.cpp
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,254 @@
 +/**************************************************************************/
 +/*  nx_saltynx.cpp                                                        */
 +/**************************************************************************/
@@ -9443,7 +9443,43 @@ index 0000000..ba28d72
 +	snprintf(status, sizeof(status), "publishing FPS in the block at offset %ld", (long)((uint8_t *)block - base));
 +}
 +
++// Fallback without any IPC: when SaltyNX injected its code into this process (a forwarder title starts the port, and
++// SaltyNX treats it as a game), its NX-FPS plugin has already mapped SaltyNX's shared memory here and put its block in
++// it, but cannot count our frames (it hooks NVN/EGL/Vulkan presents). Find that mapping in our own address space and
++// publish into its block. Needs no session, so the process's session limit (0x10801 above) does not matter.
++static bool find_injected_block() {
++	u64 addr = 0;
++	for (int guard = 0; guard < 100000; guard++) {
++		MemoryInfo mi = {};
++		u32 pi = 0;
++		if (R_FAILED(svcQueryMemory(&mi, &pi, addr))) {
++			break;
++		}
++		if ((mi.type & 0xff) == MemType_SharedMem && (mi.perm & Perm_Rw) == Perm_Rw && mi.size >= SHMEM_SIZE && mi.size <= 0x10000) {
++			if (FpsBlock *b = first_block(reinterpret_cast<uint8_t *>(mi.addr))) {
++				block = b;
++				block->api = 2; // as in nx_saltynx_init
++				snprintf(status, sizeof(status), "publishing FPS in the injected NX-FPS block at 0x%lx", (unsigned long)(reinterpret_cast<uint8_t *>(b) - reinterpret_cast<uint8_t *>(mi.addr)));
++				return true;
++			}
++		}
++		const u64 next = mi.addr + mi.size;
++		if (next <= addr) {
++			break; // wrapped: end of the address space
++		}
++		addr = next;
++	}
++	return false;
++}
++
 +void nx_saltynx_report() {
++	if (!block && strncmp(status, "no SaltyNX connection", 21) == 0) {
++		printf("[nx saltynx] %s\n", status);
++		if (find_injected_block()) {
++			printf("[nx saltynx] %s\n", status);
++			return;
++		}
++	}
 +	if (!block && strncmp(status, "no SaltyNX connection", 21) == 0) {
 +		// SaltyNX's port takes one session at a time: if Status Monitor held it at start-up, try once more.
 +		printf("[nx saltynx] at start: %s, trying again\n", status);
@@ -9464,6 +9500,9 @@ index 0000000..ba28d72
 +			retries++;
 +			tried = false;
 +			nx_saltynx_init();
++			if (!block) {
++				find_injected_block(); // NX-FPS may have set its block up after our start
++			}
 +			if (block) {
 +				printf("[nx saltynx] connected on retry %u: %s\n", retries, status);
 +			} else if (retries == 30) {
