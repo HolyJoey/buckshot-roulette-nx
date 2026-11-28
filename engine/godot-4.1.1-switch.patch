@@ -36,7 +36,7 @@ index d66e5f5..1e769b9 100644
  	GLES3::RenderTarget *rt = GLES3::TextureStorage::get_singleton()->get_render_target(p_render_target);
  
 diff --git a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_scene_gles3.cpp
-index e6e7dd6..62911d5 100644
+index e6e7dd6..ead4ddd 100644
 --- a/drivers/gles3/rasterizer_scene_gles3.cpp
 +++ b/drivers/gles3/rasterizer_scene_gles3.cpp
 @@ -64,35 +64,142 @@ uint32_t RasterizerSceneGLES3::geometry_instance_get_pair_mask() {
@@ -227,7 +227,7 @@ index e6e7dd6..62911d5 100644
  
  		light_data.color[0] = linear_col.r * energy;
  		light_data.color[1] = linear_col.g * energy;
-@@ -1715,10 +1832,163 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
+@@ -1715,10 +1832,195 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
  	glBindBuffer(GL_UNIFORM_BUFFER, 0);
  }
  
@@ -317,14 +317,45 @@ index e6e7dd6..62911d5 100644
 +
 +// Exposure + tonemap: linear 0..1 (what CAS is made for). Done per sharpening tap; the sRGB curve (the expensive part,
 +// three pow per pixel) runs once, on the sharpened result.
-+vec3 tm(vec3 color) {
++// ACES with the white point's part worked out once per pixel instead of per tap (the same value for every tap).
++vec3 aces_curve(vec3 color) {
++	const float exposure_bias = 1.8;
++	const float A = 0.0245786;
++	const float B = 0.000090537;
++	const float C = 0.983729;
++	const float D = 0.432951;
++	const float E = 0.238081;
++	const mat3 rgb_to_rrt = mat3(
++			vec3(0.59719 * exposure_bias, 0.35458 * exposure_bias, 0.04823 * exposure_bias),
++			vec3(0.07600 * exposure_bias, 0.90834 * exposure_bias, 0.01566 * exposure_bias),
++			vec3(0.02840 * exposure_bias, 0.13383 * exposure_bias, 0.83777 * exposure_bias));
++	const mat3 odt_to_rgb = mat3(
++			vec3(1.60475, -0.53108, -0.07367),
++			vec3(-0.10208, 1.10813, -0.00605),
++			vec3(-0.00327, -0.07276, 1.07602));
++	color *= rgb_to_rrt;
++	vec3 color_tonemapped = (color * (color + A) - B) / (color * (C * color + D) + E);
++	return color_tonemapped * odt_to_rgb;
++}
++
++float aces_inv_white() {
++	const float A = 0.0245786;
++	const float B = 0.000090537;
++	const float C = 0.983729;
++	const float D = 0.432951;
++	const float E = 0.238081;
++	float w = white * 1.8;
++	return (w * (C * w + D) + E) / (w * (w + A) - B);
++}
++
++vec3 tm(vec3 color, float inv_w) {
 +	color = max(color * exposure, vec3(0.0));
 +	if (tonemapper == 1) {
 +		color = tonemap_reinhard(color, white);
 +	} else if (tonemapper == 2) {
 +		color = tonemap_filmic(color, white);
 +	} else if (tonemapper == 3) {
-+		color = tonemap_aces(color, white);
++		color = aces_curve(color) * inv_w;
 +	}
 +	return clamp(color, 0.0, 1.0);
 +}
@@ -340,13 +371,14 @@ index e6e7dd6..62911d5 100644
 +}
 +
 +void main() {
++	float inv_w = tonemapper == 3 ? aces_inv_white() : 1.0;
 +	vec4 e4 = texture(src, uv);
-+	vec3 e = tm(e4.rgb);
++	vec3 e = tm(e4.rgb, inv_w);
 +	if (sharp > 0.0) {
-+		vec3 b = tm(texture(src, uv + vec2(0.0, -texel.y)).rgb);
-+		vec3 d = tm(texture(src, uv + vec2(-texel.x, 0.0)).rgb);
-+		vec3 f = tm(texture(src, uv + vec2(texel.x, 0.0)).rgb);
-+		vec3 h = tm(texture(src, uv + vec2(0.0, texel.y)).rgb);
++		vec3 b = tm(texture(src, uv + vec2(0.0, -texel.y)).rgb, inv_w);
++		vec3 d = tm(texture(src, uv + vec2(-texel.x, 0.0)).rgb, inv_w);
++		vec3 f = tm(texture(src, uv + vec2(texel.x, 0.0)).rgb, inv_w);
++		vec3 h = tm(texture(src, uv + vec2(0.0, texel.y)).rgb, inv_w);
 +		vec3 mn = min(e, min(min(b, d), min(f, h)));
 +		vec3 mx = max(e, max(max(b, d), max(f, h)));
 +		vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));
@@ -391,7 +423,7 @@ index e6e7dd6..62911d5 100644
  
  	Ref<RenderSceneBuffersGLES3> rb;
  	if (p_render_buffers.is_valid()) {
-@@ -1798,6 +2068,13 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1798,6 +2100,13 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  	Size2i screen_size;
  	screen_size.x = rb->width;
  	screen_size.y = rb->height;
@@ -405,7 +437,7 @@ index e6e7dd6..62911d5 100644
  
  	bool use_wireframe = get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_WIREFRAME;
  
-@@ -1806,7 +2083,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1806,7 +2115,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  		tonemap_ubo.exposure = environment_get_exposure(render_data.environment);
  		tonemap_ubo.white = environment_get_white(render_data.environment);
  		tonemap_ubo.tonemapper = int32_t(environment_get_tone_mapper(render_data.environment));
@@ -420,7 +452,7 @@ index e6e7dd6..62911d5 100644
  
  	if (scene_state.tonemap_buffer == 0) {
  		// Only create if using 3D
-@@ -1916,8 +2200,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1916,8 +2232,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  		}
  	}
  
@@ -437,7 +469,7 @@ index e6e7dd6..62911d5 100644
  
  	glCullFace(GL_BACK);
  	glEnable(GL_CULL_FACE);
-@@ -1980,7 +2270,21 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1980,7 +2302,21 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  	}
  
  	if (!keep_color) {
@@ -460,7 +492,7 @@ index e6e7dd6..62911d5 100644
  	}
  	RENDER_TIMESTAMP("Render Opaque Pass");
  	uint64_t spec_constant_base_flags = 0;
-@@ -2018,24 +2322,24 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -2018,24 +2354,24 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  
  	if (scene_state.used_screen_texture || scene_state.used_depth_texture) {
  		texture_storage->copy_scene_to_backbuffer(rt, scene_state.used_screen_texture, scene_state.used_depth_texture);
@@ -490,7 +522,7 @@ index e6e7dd6..62911d5 100644
  	}
  
  	RENDER_TIMESTAMP("Render 3D Transparent Pass");
-@@ -2051,6 +2355,46 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -2051,6 +2387,46 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  		glFrontFace(GL_CCW);
  	}
  
@@ -537,7 +569,7 @@ index e6e7dd6..62911d5 100644
  	if (rb.is_valid()) {
  		_render_buffers_debug_draw(rb, p_shadow_atlas, p_occluder_debug_tex);
  	}
-@@ -2660,6 +3004,11 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
+@@ -2660,6 +3036,11 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
  		global_defines += "\n#define MAX_LIGHT_DATA_STRUCTS " + itos(config->max_renderable_lights) + "\n";
  		global_defines += "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(MAX_DIRECTIONAL_LIGHTS) + "\n";
  		global_defines += "\n#define MAX_FORWARD_LIGHTS uint(" + itos(config->max_lights_per_object) + ")\n";
@@ -9560,16 +9592,18 @@ index 0000000..d31910a
 +void nx_saltynx_frame(); // after every presented frame
 diff --git a/platform/switch/os_switch.cpp b/platform/switch/os_switch.cpp
 new file mode 100644
-index 0000000..b33d013
+index 0000000..fc1daff
 --- /dev/null
 +++ b/platform/switch/os_switch.cpp
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,125 @@
 +#include "os_switch.h"
 +
 +#include "display_server_switch.h"
 +
 +#include "core/config/project_settings.h"
 +#include "core/io/dir_access.h"
++#include "core/os/thread.h"
++#include "core/templates/safe_refcount.h"
 +#include "main/main.h"
 +#include "servers/audio_server.h"
 +
@@ -9586,8 +9620,19 @@ index 0000000..b33d013
 +	AudioDriverManager::add_driver(&audio_driver);
 +}
 +
++// libnx starts every thread on the process's default core (0), where the main thread runs the game and renders: the
++// background scene loader, audio and Godot's worker pool all competed with it there (30-90 ms stalls in plain scripts
++// while a scene loaded). Every thread Godot starts moves to cores 1 and 2 (the application's other cores; 3 is the
++// system's); the main thread keeps core 0 to itself.
++static void nx_thread_init() {
++	static SafeNumeric<uint32_t> started;
++	const s32 core = 1 + s32(started.increment() % 2);
++	svcSetThreadCoreMask(CUR_THREAD_HANDLE, core, (1u << 1) | (1u << 2));
++}
++
 +void OS_Switch::initialize() {
 +	OS_Unix::initialize_core();
++	Thread::_set_platform_functions({ .init = nx_thread_init });
 +	DisplayServerSwitch::register_switch_driver();
 +
 +	// Core types are not registered yet: use plain libc here.

@@ -30,6 +30,7 @@ var sv_surfaces: Array = []
 var cur_under_sv := false # the node being walked sits inside a SubViewport
 var cur: Array = surfaces # the list the surface passes draw
 var sv_pass := false # cur is sv_surfaces
+var stand_in: Mesh = null # the box loose 3D materials are drawn on (see _walk_value)
 var fade_copies := {} # material_override instance id -> its alpha-blended copy (see _walk_node)
 var canvas_mats: Array = [] # ShaderMaterial for CanvasItems
 var particles: Array = [] # [process material, draw pass mesh, material_override or null]
@@ -193,6 +194,13 @@ func _walk_value(v, depth: int):
 		if !_seen(v):
 			for s in v.get_surface_count():
 				_add_surface(v, s, v.surface_get_material(s))
+	elif v is BaseMaterial3D or (v is ShaderMaterial and v.shader != null and v.shader.get_mode() == Shader.MODE_SPATIAL):
+		# A 3D material on its own (a script variable such as the shells' mat_live / mat_blank, swapped onto meshes in
+		# play): draw it on a stand-in box, its shader does not depend on the mesh.
+		if !_seen(v):
+			if stand_in == null:
+				stand_in = BoxMesh.new()
+			_add_surface(stand_in, 0, v)
 	elif v is Resource and v.get_script() != null and !_seen(v):
 		for p in v.get_property_list():
 			if p.usage & PROPERTY_USAGE_SCRIPT_VARIABLE:
