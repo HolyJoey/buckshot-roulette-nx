@@ -52,6 +52,9 @@ window/size/mode=3
 # The game's PC OpenGL mode compensates for Godot 4.1's Compatibility renderer (an extra colour filter, halved lamps, a
 # swapped table lamp, hidden objects). The Switch engine renders like Forward+ instead (environment adjustments, a
 # linear-light 3D image, lamps that cast shadows on PC dimmed), so the game runs its normal (Vulkan) setup.
+SCENE_CHANGE = b"get_tree().change_scene_to_file("
+SCENE_CHANGE_NX = b"NxMenu.nx_change_scene("
+
 SCRIPT_EDITS = {
     # No clipboard on a Switch: "copy lobby ID" shows the lobby code in the game's message line instead.
     "res://multiplayer/scripts/MP_LobbyManager.gd": [
@@ -82,14 +85,19 @@ def main():
             sys.exit("this does not look like Buckshot Roulette's game data")
         print("read %d files from %s" % (len(entries), src))
         for e in entries:
-            if e.path in SCRIPT_EDITS:
-                f.seek(e.offset)
-                code = f.read(e.size)
-                for a, b in SCRIPT_EDITS[e.path]:
-                    if a not in code:
-                        sys.exit("unexpected game version: %s has changed" % e.path)
-                    code = code.replace(a, b)
-                extra[e.path] = code
+            if not e.path.endswith(".gd") or not e.path.startswith(("res://scripts/", "res://multiplayer/")):
+                continue
+            f.seek(e.offset)
+            code = f.read(e.size)
+            new = code
+            for a, b in SCRIPT_EDITS.get(e.path, []):
+                if a not in new:
+                    sys.exit("unexpected game version: %s has changed" % e.path)
+                new = new.replace(a, b)
+            # every scene change shows "Loading..." first (NxMenu.nx_change_scene)
+            new = new.replace(SCENE_CHANGE, SCENE_CHANGE_NX)
+            if new != code:
+                extra[e.path] = new
         items = [(e.path, (f, e.offset, e.size, e.md5)) for e in entries if e.path not in extra]
         items += list(extra.items())
         count = write_pck(dst, version[1:], items)

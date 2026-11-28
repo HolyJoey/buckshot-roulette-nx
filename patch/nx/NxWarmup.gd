@@ -10,7 +10,8 @@ extends CanvasLayer
 
 signal finished
 
-const SCENES := ["res://scenes/menu.tscn", "res://scenes/main.tscn", "res://scenes/death.tscn", "res://scenes/heaven.tscn", "res://scenes/win.tscn"]
+const SCENES := ["res://scenes/menu.tscn", "res://scenes/main.tscn", "res://scenes/death.tscn", "res://scenes/heaven.tscn", "res://scenes/win.tscn",
+		"res://multiplayer/scenes/mp_lobby.tscn", "res://multiplayer/scenes/mp_main.tscn"]
 const PER_FRAME := 64 # surfaces drawn per batch (8 x 8 grid, all inside the camera view)
 
 var vp: SubViewport

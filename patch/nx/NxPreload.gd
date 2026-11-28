@@ -5,12 +5,17 @@ extends CanvasLayer
 # on the Switch (SD card) that is a long black screen, e.g. after "Start" in the menu. While a scene runs, the scenes it
 # can switch to next are loaded on a worker thread (ResourceLoader.load_threaded_request) and kept in memory, so the
 # game's own load finds them ready (if a load is still running, the game simply waits for it).
-# The indicator shows during the remaining wait: it is drawn on the last frame before the main thread blocks.
+# The indicator shows during the remaining wait: every scene change goes through NxMenu.nx_change_scene, which shows it
+# and lets it be drawn before the main thread blocks on the load.
 # Loaded by NxMenu.gd, after the shader warm-up (which reads the same scenes).
 
 # Where the game can go next from each scene (from the game's change_scene_to_file calls).
+const MP_LOBBY := "res://multiplayer/scenes/mp_lobby.tscn"
+const MP_MAIN := "res://multiplayer/scenes/mp_main.tscn"
 const NEXT := {
-	"menu": ["res://scenes/main.tscn"],
+	"menu": ["res://scenes/main.tscn", MP_LOBBY],
+	"mp_lobby": [MP_MAIN, "res://scenes/menu.tscn"],
+	"mp_main": [MP_LOBBY, "res://scenes/menu.tscn"],
 	"main": ["res://scenes/death.tscn", "res://scenes/heaven.tscn", "res://scenes/win.tscn"],
 	"death": ["res://scenes/main.tscn", "res://scenes/menu.tscn"],
 	"heaven": ["res://scenes/death.tscn"],
@@ -41,7 +46,6 @@ func _ready():
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	lbl.visible = false
 	add_child(lbl)
-	# The game's Start button: after its 4 s "snap" animation the scene change begins; show the indicator then.
 	get_tree().node_added.connect(_on_node_added)
 	_on_scene(get_tree().current_scene)
 
@@ -70,22 +74,6 @@ func _on_scene(scene: Node):
 			if ResourceLoader.load_threaded_request(path, "PackedScene", false) == OK:
 				pending.append(path)
 	adopted.clear() # what is not needed next is released
-	if scene_name == "menu":
-		_watch_start(scene)
-
-func _watch_start(scene: Node):
-	for n in scene.find_children("*", "", true, false):
-		var sc = n.get_script()
-		if sc and sc.resource_path == "res://scripts/MenuManager.gd" and "buttons" in n and n.buttons.size() > 0:
-			var b = n.buttons[0] # buttons[0] is Start (MenuManager connects it to Start())
-			if b and b.has_signal("is_pressed") and !b.is_connected("is_pressed", _on_start):
-				b.is_pressed.connect(_on_start)
-			return
-
-func _on_start():
-	# MenuManager.Start() waits 4 s (its animation), then changes scene.
-	await get_tree().create_timer(3.8, false).timeout
-	show_loading()
 
 func show_loading():
 	lbl.visible = true

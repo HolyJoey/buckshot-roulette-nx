@@ -110,6 +110,15 @@ func _ready():
 		add_child(nc)
 	_maybe_warmup.call_deferred()
 
+# Every scene change of the game comes here (tools/make_switch_pck.py points the game's change_scene_to_file calls at
+# it): "Loading..." is drawn first, then the next scene loads (which blocks the main thread until it is in memory).
+func nx_change_scene(path: String) -> void:
+	if preload_node:
+		preload_node.show_loading()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_tree().change_scene_to_file(path)
+
 # Background loading of the next scenes (after the warm-up, which reads the same scenes itself and hands them over).
 func _start_preload(adopt: Dictionary = {}):
 	if preload_node or !ResourceLoader.exists("res://nx/NxPreload.gd") or OS.get_environment("NX_NO_PRELOAD") == "1":

@@ -29,7 +29,9 @@ enum { T_HELLO = 1, T_WELCOME, T_MEMBERS, T_DATA, T_ACK, T_LEAVE, T_PUNCH, T_PIN
 
 const PIECE := 1100 # payload bytes per datagram (below a typical 1280-1500 path MTU with the header)
 const RESEND_MS := 200
-const TIMEOUT_MS := 15000 # a peer silent this long is gone
+const TIMEOUT_MS := 90000 # a peer silent this long is gone (loading a scene blocks a Switch for half a minute and more;
+                            # players who leave on purpose say so)
+const JOIN_TIMEOUT_MS := 15000 # a host that does not answer a joining player
 const PING_MS := 1000
 
 var udp := PacketPeerUDP.new()
@@ -144,6 +146,22 @@ func close() -> void:
 	if lan_bound:
 		lan.close()
 		lan_bound = false
+
+var bcast_cache: Array = []
+var bcast_cache_ms := -100000
+
+func _broadcast_addresses() -> Array:
+	var now := Time.get_ticks_msec()
+	if now - bcast_cache_ms > 10000:
+		bcast_cache_ms = now
+		bcast_cache = ["255.255.255.255"]
+		for a in IP.get_local_addresses():
+			var p := a.split(".")
+			if p.size() == 4 and not a.begins_with("127.") and not a.begins_with("169.254."):
+				var d := "%s.%s.%s.255" % [p[0], p[1], p[2]]
+				if not d in bcast_cache:
+					bcast_cache.append(d)
+	return bcast_cache
 
 # Lobbies announced on the local network recently: [code].
 func lan_codes() -> Array:
@@ -425,8 +443,11 @@ func poll() -> void:
 		var b := _header(T_BEACON)
 		b.append_array(var_to_bytes({"code": lobby_code, "port": udp.get_local_port(), "members": members.size(),
 				"limit": int(lobby_data.get("player_limit", "4"))}))
-		udp.set_dest_address("255.255.255.255", LAN_PORT)
-		udp.put_packet(b)
+		# the limited broadcast, and each local network's own broadcast address (some networks and network stacks drop
+		# 255.255.255.255; /24 assumed, the usual home, hotspot and Switch network)
+		for dest in _broadcast_addresses():
+			udp.set_dest_address(dest, LAN_PORT)
+			udp.put_packet(b)
 	_stun_poll()
 	if not stun_done and stun_tries < 3 and now - stun_sent_ms > 3000 and stun_lookups.is_empty():
 		_stun()
@@ -435,7 +456,7 @@ func poll() -> void:
 		last_knock_ms = now
 	# joining: keep knocking until the host answers
 	if joining_code != 0 and host_id == 0:
-		if now - join_started_ms > TIMEOUT_MS:
+		if now - join_started_ms > JOIN_TIMEOUT_MS:
 			var code := joining_code
 			joining_code = 0
 			join_result.emit(code, false)
