@@ -7730,10 +7730,10 @@ index 0000000..e10d0e7
 +} // namespace dkgl
 diff --git a/platform/switch/dkgl/dkgl_textures.cpp b/platform/switch/dkgl/dkgl_textures.cpp
 new file mode 100644
-index 0000000..79e2579
+index 0000000..14ae6b7
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_textures.cpp
-@@ -0,0 +1,1483 @@
+@@ -0,0 +1,1488 @@
 +/**************************************************************************/
 +/*  dkgl_textures.cpp                                                     */
 +/**************************************************************************/
@@ -8236,6 +8236,11 @@ index 0000000..79e2579
 +	dkImageInitialize(&image, &layout, mem.block, mem.offset);
 +	hitch.images++;
 +	hitch.image_bytes += mem.size;
++	if (mem.size >= (4u << 20) && g.frame_number > 600) {
++		// big images made during play are visible hitches (upload + clear): which one, to load it ahead of time
++		log("new image during play: %ux%u, %u levels, format %d, %u KB, render target %d, slot %u, frame %u", t->width, t->height, levels,
++				int(lm.format), uint32_t(mem.size >> 10), int(render || t->render), t->image_id, g.frame_number);
++	}
 +	if (t->realized) {
 +		// keep the old contents (render-target promotion, more levels)
 +		if (t->used_serial > g.completed) {
@@ -9924,10 +9929,18 @@ index 0000000..559a8c2
 +unsigned int if_nametoindex(const char *ifname) { (void)ifname; return 0; }
 +char *if_indextoname(unsigned int ifindex, char *ifname) { (void)ifindex; (void)ifname; return NULL; }
 diff --git a/scene/main/scene_tree.cpp b/scene/main/scene_tree.cpp
-index 9a7f34d..e5f8ffc 100644
+index 9a7f34d..5d562a7 100644
 --- a/scene/main/scene_tree.cpp
 +++ b/scene/main/scene_tree.cpp
-@@ -449,7 +449,14 @@ void SceneTree::initialize() {
+@@ -31,6 +31,7 @@
+ #include "scene_tree.h"
+ 
+ #include "core/config/project_settings.h"
++#include "core/config/engine.h"
+ #include "core/debugger/engine_debugger.h"
+ #include "core/input/input.h"
+ #include "core/io/dir_access.h"
+@@ -449,7 +450,14 @@ void SceneTree::initialize() {
  	MainLoop::initialize();
  }
  
@@ -9942,7 +9955,7 @@ index 9a7f34d..e5f8ffc 100644
  	root_lock++;
  
  	current_frame++;
-@@ -480,9 +487,37 @@ bool SceneTree::physics_process(double p_time) {
+@@ -480,9 +488,37 @@ bool SceneTree::physics_process(double p_time) {
  	_flush_delete_queue();
  	_call_idle_callbacks();
  
@@ -9980,7 +9993,7 @@ index 9a7f34d..e5f8ffc 100644
  bool SceneTree::process(double p_time) {
  	root_lock++;
  
-@@ -499,29 +534,74 @@ bool SceneTree::process(double p_time) {
+@@ -499,29 +535,80 @@ bool SceneTree::process(double p_time) {
  		}
  	}
  
@@ -10027,7 +10040,13 @@ index 9a7f34d..e5f8ffc 100644
 +	nx_t[5] = OS::get_singleton()->get_ticks_usec();
 +	nx_frame_tree_usec += nx_t[5] - nx_t[0];
 +	// The slowest nodes of physics frames run since the last idle frame are included (physics runs before process).
-+	if (nx_t[5] - nx_t[0] > 30000) {
++	// In the game's slow motion (dealer kill) frames run at 25-35 ms of logic: report from 12 ms then, twice a second
++	// at most (each line is an SD card write).
++	static uint64_t nx_last_print = 0;
++	const bool nx_slowmo = Engine::get_singleton()->get_time_scale() < 0.99;
++	const uint64_t nx_limit = nx_slowmo ? 12000 : 30000;
++	if (nx_t[5] - nx_t[0] > nx_limit && (!nx_slowmo || nx_t[5] - nx_last_print > 500000)) {
++		nx_last_print = nx_t[5];
 +		String top;
 +		for (int i = 0; i < 6; i++) {
 +			if (nx_slowest[i].usec == 0) {
@@ -10044,8 +10063,8 @@ index 9a7f34d..e5f8ffc 100644
 +			}
 +			top += vformat(" | %s %s %.1f ms", what, nx_slowest[i].physics ? "physics" : "process", nx_slowest[i].usec / 1000.0);
 +		}
-+		print_line(vformat("[nx scripts] %.1f ms: signal+deferred %.1f, process %.1f, deferred %.1f, timers %.1f, tweens %.1f%s",
-+				(nx_t[5] - nx_t[0]) / 1000.0, (nx_t[1] - nx_t[0]) / 1000.0, (nx_t[2] - nx_t[1]) / 1000.0, (nx_t[3] - nx_t[2]) / 1000.0,
++		print_line(vformat("[nx scripts]%s %.1f ms: signal+deferred %.1f, process %.1f, deferred %.1f, timers %.1f, tweens %.1f%s",
++				nx_slowmo ? vformat(" (slow motion %.2fx)", Engine::get_singleton()->get_time_scale()) : String(), (nx_t[5] - nx_t[0]) / 1000.0, (nx_t[1] - nx_t[0]) / 1000.0, (nx_t[2] - nx_t[1]) / 1000.0, (nx_t[3] - nx_t[2]) / 1000.0,
 +				(nx_t[4] - nx_t[3]) / 1000.0, (nx_t[5] - nx_t[4]) / 1000.0, top));
 +	}
 +	for (int i = 0; i < 6; i++) {
@@ -10055,7 +10074,7 @@ index 9a7f34d..e5f8ffc 100644
  
  #ifdef TOOLS_ENABLED
  #ifndef _3D_DISABLED
-@@ -890,6 +970,7 @@ bool SceneTree::is_paused() const {
+@@ -890,6 +977,7 @@ bool SceneTree::is_paused() const {
  	return paused;
  }
  
@@ -10063,7 +10082,7 @@ index 9a7f34d..e5f8ffc 100644
  void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
  	// When reading this function, keep in mind that this code must work in a way where
  	// if any node is removed, this needs to continue working.
-@@ -931,6 +1012,9 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
+@@ -931,6 +1019,9 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
  			continue;
  		}
  
@@ -10073,7 +10092,7 @@ index 9a7f34d..e5f8ffc 100644
  		if (p_physics) {
  			if (n->is_physics_processing_internal()) {
  				n->notification(Node::NOTIFICATION_INTERNAL_PHYSICS_PROCESS);
-@@ -946,6 +1030,9 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
+@@ -946,6 +1037,9 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
  				n->notification(Node::NOTIFICATION_PROCESS);
  			}
  		}
