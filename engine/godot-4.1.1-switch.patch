@@ -36,7 +36,7 @@ index d66e5f5..1e769b9 100644
  	GLES3::RenderTarget *rt = GLES3::TextureStorage::get_singleton()->get_render_target(p_render_target);
  
 diff --git a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_scene_gles3.cpp
-index e6e7dd6..c6a4935 100644
+index e6e7dd6..62911d5 100644
 --- a/drivers/gles3/rasterizer_scene_gles3.cpp
 +++ b/drivers/gles3/rasterizer_scene_gles3.cpp
 @@ -64,35 +64,142 @@ uint32_t RasterizerSceneGLES3::geometry_instance_get_pair_mask() {
@@ -227,7 +227,7 @@ index e6e7dd6..c6a4935 100644
  
  		light_data.color[0] = linear_col.r * energy;
  		light_data.color[1] = linear_col.g * energy;
-@@ -1715,10 +1832,158 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
+@@ -1715,10 +1832,163 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
  	glBindBuffer(GL_UNIFORM_BUFFER, 0);
  }
  
@@ -315,7 +315,9 @@ index e6e7dd6..c6a4935 100644
 +	return (p_white * color + color) / (color * p_white + p_white);
 +}
 +
-+vec3 finish(vec3 color) {
++// Exposure + tonemap: linear 0..1 (what CAS is made for). Done per sharpening tap; the sRGB curve (the expensive part,
++// three pow per pixel) runs once, on the sharpened result.
++vec3 tm(vec3 color) {
 +	color = max(color * exposure, vec3(0.0));
 +	if (tonemapper == 1) {
 +		color = tonemap_reinhard(color, white);
@@ -324,7 +326,10 @@ index e6e7dd6..c6a4935 100644
 +	} else if (tonemapper == 3) {
 +		color = tonemap_aces(color, white);
 +	}
-+	color = clamp(color, 0.0, 1.0);
++	return clamp(color, 0.0, 1.0);
++}
++
++vec3 finish(vec3 color) {
 +	color = max(vec3(1.055) * pow(color, vec3(0.416666667)) - vec3(0.055), vec3(0.0)); // linear -> sRGB
 +	if (bcs.w > 0.5) {
 +		color = mix(vec3(0.0), color, bcs.x);
@@ -336,19 +341,19 @@ index e6e7dd6..c6a4935 100644
 +
 +void main() {
 +	vec4 e4 = texture(src, uv);
-+	vec3 e = finish(e4.rgb);
++	vec3 e = tm(e4.rgb);
 +	if (sharp > 0.0) {
-+		vec3 b = finish(texture(src, uv + vec2(0.0, -texel.y)).rgb);
-+		vec3 d = finish(texture(src, uv + vec2(-texel.x, 0.0)).rgb);
-+		vec3 f = finish(texture(src, uv + vec2(texel.x, 0.0)).rgb);
-+		vec3 h = finish(texture(src, uv + vec2(0.0, texel.y)).rgb);
++		vec3 b = tm(texture(src, uv + vec2(0.0, -texel.y)).rgb);
++		vec3 d = tm(texture(src, uv + vec2(-texel.x, 0.0)).rgb);
++		vec3 f = tm(texture(src, uv + vec2(texel.x, 0.0)).rgb);
++		vec3 h = tm(texture(src, uv + vec2(0.0, texel.y)).rgb);
 +		vec3 mn = min(e, min(min(b, d), min(f, h)));
 +		vec3 mx = max(e, max(max(b, d), max(f, h)));
 +		vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));
 +		vec3 w = amp * mix(-0.125, -0.2, sharp);
 +		e = (e + (b + d + f + h) * w) / (1.0 + 4.0 * w);
 +	}
-+	frag = vec4(clamp(e, 0.0, 1.0), e4.a);
++	frag = vec4(clamp(finish(clamp(e, 0.0, 1.0)), 0.0, 1.0), e4.a);
 +}
 +)GLSL";
 +	GLuint v = nx_cas_compile(GL_VERTEX_SHADER, vs);
@@ -386,7 +391,7 @@ index e6e7dd6..c6a4935 100644
  
  	Ref<RenderSceneBuffersGLES3> rb;
  	if (p_render_buffers.is_valid()) {
-@@ -1798,6 +2063,13 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1798,6 +2068,13 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  	Size2i screen_size;
  	screen_size.x = rb->width;
  	screen_size.y = rb->height;
@@ -400,7 +405,7 @@ index e6e7dd6..c6a4935 100644
  
  	bool use_wireframe = get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_WIREFRAME;
  
-@@ -1806,7 +2078,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1806,7 +2083,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  		tonemap_ubo.exposure = environment_get_exposure(render_data.environment);
  		tonemap_ubo.white = environment_get_white(render_data.environment);
  		tonemap_ubo.tonemapper = int32_t(environment_get_tone_mapper(render_data.environment));
@@ -415,7 +420,7 @@ index e6e7dd6..c6a4935 100644
  
  	if (scene_state.tonemap_buffer == 0) {
  		// Only create if using 3D
-@@ -1916,8 +2195,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1916,8 +2200,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  		}
  	}
  
@@ -432,7 +437,7 @@ index e6e7dd6..c6a4935 100644
  
  	glCullFace(GL_BACK);
  	glEnable(GL_CULL_FACE);
-@@ -1980,7 +2265,21 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1980,7 +2270,21 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  	}
  
  	if (!keep_color) {
@@ -455,7 +460,7 @@ index e6e7dd6..c6a4935 100644
  	}
  	RENDER_TIMESTAMP("Render Opaque Pass");
  	uint64_t spec_constant_base_flags = 0;
-@@ -2018,24 +2317,24 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -2018,24 +2322,24 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  
  	if (scene_state.used_screen_texture || scene_state.used_depth_texture) {
  		texture_storage->copy_scene_to_backbuffer(rt, scene_state.used_screen_texture, scene_state.used_depth_texture);
@@ -485,7 +490,7 @@ index e6e7dd6..c6a4935 100644
  	}
  
  	RENDER_TIMESTAMP("Render 3D Transparent Pass");
-@@ -2051,6 +2350,46 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -2051,6 +2355,46 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  		glFrontFace(GL_CCW);
  	}
  
@@ -532,7 +537,7 @@ index e6e7dd6..c6a4935 100644
  	if (rb.is_valid()) {
  		_render_buffers_debug_draw(rb, p_shadow_atlas, p_occluder_debug_tex);
  	}
-@@ -2660,6 +2999,11 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
+@@ -2660,6 +3004,11 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
  		global_defines += "\n#define MAX_LIGHT_DATA_STRUCTS " + itos(config->max_renderable_lights) + "\n";
  		global_defines += "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(MAX_DIRECTIONAL_LIGHTS) + "\n";
  		global_defines += "\n#define MAX_FORWARD_LIGHTS uint(" + itos(config->max_lights_per_object) + ")\n";
@@ -575,7 +580,7 @@ index 9709d6b..10cf1d0 100644
  		static_assert(sizeof(TonemapUBO) % 16 == 0, "Tonemap UBO size must be a multiple of 16 bytes");
  
 diff --git a/drivers/gles3/shader_gles3.cpp b/drivers/gles3/shader_gles3.cpp
-index 29e9ada..0311631 100644
+index 29e9ada..9325742 100644
 --- a/drivers/gles3/shader_gles3.cpp
 +++ b/drivers/gles3/shader_gles3.cpp
 @@ -36,6 +36,8 @@
@@ -643,7 +648,7 @@ index 29e9ada..0311631 100644
  	glLinkProgram(spec.id);
  
  	glGetProgramiv(spec.id, GL_LINK_STATUS, &status);
-@@ -592,6 +622,18 @@ bool ShaderGLES3::_load_from_cache(Version *p_version) {
+@@ -592,6 +622,21 @@ bool ShaderGLES3::_load_from_cache(Version *p_version) {
  #endif // WEB_ENABLED
  }
  
@@ -655,6 +660,9 @@ index 29e9ada..0311631 100644
 +	if (u.length() > 160) {
 +		u = u.substr(0, 160);
 +	}
++	if (const CharString *frag = p_version->code_sections.getptr(StringName("FRAGMENT"))) {
++		u += " | frag: " + String::utf8(frag->get_data()).replace("\n", " ").replace("\t", "").substr(0, 120);
++	}
 +	print_line(vformat("[nx shader] compiled %s variant %d spec 0x%x in %d ms | %s", name, p_variant, p_specialization, int(p_usec / 1000), u));
 +}
 +#endif
@@ -662,7 +670,27 @@ index 29e9ada..0311631 100644
  void ShaderGLES3::_save_to_cache(Version *p_version) {
  #ifdef WEB_ENABLED // not supported in webgl
  	return;
-@@ -704,6 +746,14 @@ void ShaderGLES3::version_set_code(RID p_version, const HashMap<String, String>
+@@ -671,6 +716,9 @@ void ShaderGLES3::_initialize_version(Version *p_version) {
+ 		return;
+ 	}
+ 	p_version->variants.reserve(variant_count);
++#ifdef HORIZON_ENABLED
++	const uint64_t nx_t0 = OS::get_singleton()->get_ticks_usec();
++#endif
+ 	for (int i = 0; i < variant_count; i++) {
+ 		OAHashMap<uint64_t, Version::Specialization> variant;
+ 		p_version->variants.push_back(variant);
+@@ -678,6 +726,9 @@ void ShaderGLES3::_initialize_version(Version *p_version) {
+ 		_compile_specialization(spec, i, p_version, specialization_default_mask);
+ 		p_version->variants[i].insert(specialization_default_mask, spec);
+ 	}
++#ifdef HORIZON_ENABLED
++	_nx_log_compile(p_version, -1, specialization_default_mask, OS::get_singleton()->get_ticks_usec() - nx_t0); // -1: all variants
++#endif
+ 	_save_to_cache(p_version);
+ }
+ 
+@@ -704,6 +755,14 @@ void ShaderGLES3::version_set_code(RID p_version, const HashMap<String, String>
  	if (p_initialize) {
  		_initialize_version(version);
  	}
@@ -677,7 +705,7 @@ index 29e9ada..0311631 100644
  }
  
  bool ShaderGLES3::version_is_valid(RID p_version) {
-@@ -774,6 +824,16 @@ void ShaderGLES3::initialize(const String &p_general_defines, int p_base_texture
+@@ -774,6 +833,16 @@ void ShaderGLES3::initialize(const String &p_general_defines, int p_base_texture
  
  void ShaderGLES3::set_shader_cache_dir(const String &p_dir) {
  	shader_cache_dir = p_dir;
@@ -4102,10 +4130,10 @@ index 0000000..1e1b212
 +} // namespace dkgl
 diff --git a/platform/switch/dkgl/dkgl_glsl.cpp b/platform/switch/dkgl/dkgl_glsl.cpp
 new file mode 100644
-index 0000000..f0bedff
+index 0000000..222e1b3
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_glsl.cpp
-@@ -0,0 +1,895 @@
+@@ -0,0 +1,918 @@
 +/**************************************************************************/
 +/*  dkgl_glsl.cpp                                                         */
 +/**************************************************************************/
@@ -4458,6 +4486,8 @@ index 0000000..f0bedff
 +	StageParse stages[2];
 +	const std::string *src[2] = { &vertex, &fragment };
 +
++	// Godot's 2D (canvas item) programs: the only ones that get the pow fix below (3D lighting keeps the plain pow).
++	const bool canvas = vertex.find("canvas_transform") != std::string::npos || fragment.find("canvas_transform") != std::string::npos;
 +	for (int s = 0; s < 2; s++) {
 +		std::string text = *src[s];
 +		// GLSL ES 3.00 -> desktop 4.60 (what uam takes); the rest of ES 3.00 is valid 4.60.
@@ -4467,6 +4497,27 @@ index 0000000..f0bedff
 +			text.replace(v, e == std::string::npos ? std::string::npos : e - v, "#version 460");
 +		} else {
 +			text = "#version 460\n" + text;
++		}
++		if (canvas) {
++			// pow(x, y) is undefined in GLSL for x < 0. Desktop drivers turn pow(x, 3.0) into x*x*x and get a negative
++			// number; uam computes exp2(y * log2(x)) = NaN, which drew the multiplayer lobby's "vhs bleed" layer black
++			// every few seconds. Here: |x|^y, negated for an odd whole y (folded away for constant exponents). 2D only: the
++			// game's screen effects are where it matters, and the 3D shaders' many pow calls stay as cheap as they were.
++			static const char *POW_FIX =
++					"float nx_pow(float a, float b) { float r = pow(abs(a), b); return (a < 0.0 && mod(b, 2.0) == 1.0) ? -r : r; }\n"
++					"vec2 nx_pow(vec2 a, vec2 b) { vec2 r = pow(abs(a), b); return mix(r, -r, vec2(lessThan(a, vec2(0.0))) * vec2(equal(mod(b, 2.0), vec2(1.0)))); }\n"
++					"vec3 nx_pow(vec3 a, vec3 b) { vec3 r = pow(abs(a), b); return mix(r, -r, vec3(lessThan(a, vec3(0.0))) * vec3(equal(mod(b, 2.0), vec3(1.0)))); }\n"
++					"vec4 nx_pow(vec4 a, vec4 b) { vec4 r = pow(abs(a), b); return mix(r, -r, vec4(lessThan(a, vec4(0.0))) * vec4(equal(mod(b, 2.0), vec4(1.0)))); }\n"
++					"#define pow nx_pow\n";
++			// After #version and any #extension lines (those must come before other code).
++			size_t at = text.find('\n', text.find("#version"));
++			for (size_t x = text.find("#extension", at); x != std::string::npos; x = text.find("#extension", at)) {
++				at = text.find('\n', x);
++				if (at == std::string::npos) {
++					break;
++				}
++			}
++			text.insert(at == std::string::npos ? text.size() : at + 1, POW_FIX);
 +		}
 +		std::string pre, perr;
 +		if (!uamlib::preprocess(text.c_str(), pre, perr)) {
@@ -5964,7 +6015,7 @@ index 0000000..72433e8
 +} // extern "C"
 diff --git a/platform/switch/dkgl/dkgl_programs.cpp b/platform/switch/dkgl/dkgl_programs.cpp
 new file mode 100644
-index 0000000..ec31933
+index 0000000..b01e707
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_programs.cpp
 @@ -0,0 +1,656 @@
@@ -5984,7 +6035,7 @@ index 0000000..ec31933
 +
 +static constexpr uint32_t BINARY_FORMAT = 0xD3C0; // our glProgramBinary format
 +static constexpr uint32_t BINARY_MAGIC = 0x4C474B44; // "DKGL"
-+static constexpr uint32_t BINARY_VERSION = 4; // 2: vertex inputs stored (1 lost them); 3: feedback programs keep their vertex GLSL; 4: uam options stored
++static constexpr uint32_t BINARY_VERSION = 5; // 2: vertex inputs stored (1 lost them); 3: feedback programs keep their vertex GLSL; 4: uam options stored; 5: pow fix
 +
 +// ---------------------------------------------------------------- compiler options
 +// DKGL_UAM_OPT (0-3, default 3) and DKGL_UAM_DUAL (0/1, default 0) set uam's optimization level and Maxwell dual issue

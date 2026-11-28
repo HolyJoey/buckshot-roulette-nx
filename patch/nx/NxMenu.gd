@@ -64,7 +64,7 @@ var spike_ms := 0.0 # a slow frame: the next frame logs what Godot measured for 
 # DEV tab (live switches for A/B performance tests; saved like the other settings)
 const ANISO_NAMES := ["off", "2x", "4x", "8x", "16x"]
 var dev_light_threshold := 0.0 # drop lights fainter than this fraction of the object's brightest
-var dev_depth_prepass := false # off: 25-40% faster on the Switch (measured); saved as depth_prepass_v2
+var dev_depth_prepass := true # on: faster since the dkgl barrier work (DEV test 2026-11: table 48 -> 60 fps, corridor 25.8 -> 28.6); saved as depth_prepass_v3
 var dev_anisotropy := 2 # the game's own setting (4x)
 var dev_screen_filters := true
 var dev_merge_filters := true # one pass instead of the game's two post-processing passes (same picture)
@@ -189,7 +189,7 @@ func _load():
 		swap_plus_minus = c.get_value("nx", "swap_plus_minus", swap_plus_minus)
 		low_lighting = c.get_value(gfx, "low_lighting", low_lighting)
 		dev_light_threshold = clamp(float(c.get_value("dev", "light_threshold", dev_light_threshold)), 0.0, 0.5)
-		dev_depth_prepass = c.get_value("dev", "depth_prepass_v2", dev_depth_prepass)
+		dev_depth_prepass = c.get_value("dev", "depth_prepass_v3", dev_depth_prepass)
 		dev_anisotropy = clamp(int(c.get_value("dev", "anisotropy", dev_anisotropy)), 0, 4)
 		dev_screen_filters = c.get_value("dev", "screen_filters", dev_screen_filters)
 		dev_merge_filters = c.get_value("dev", "merge_filters", dev_merge_filters)
@@ -216,7 +216,7 @@ func _save():
 	c.set_value("nx", "lights_per_object", lights_per_object)
 	c.set_value(gfx, "low_lighting", low_lighting)
 	c.set_value("dev", "light_threshold", dev_light_threshold)
-	c.set_value("dev", "depth_prepass_v2", dev_depth_prepass)
+	c.set_value("dev", "depth_prepass_v3", dev_depth_prepass)
 	c.set_value("dev", "anisotropy", dev_anisotropy)
 	c.set_value("dev", "screen_filters", dev_screen_filters)
 	c.set_value("dev", "merge_filters", dev_merge_filters)
