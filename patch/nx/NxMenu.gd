@@ -684,11 +684,14 @@ func _process(delta):
 		spike_ms = real * 1000.0
 	fps_acc += real
 	fps_frames += 1
+	win_script += Performance.get_monitor(Performance.TIME_PROCESS) + Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)
 	win_worst = max(win_worst, real)
 	if fps_acc >= 0.5:
 		fps_value = fps_frames / fps_acc
 		ms_value = fps_acc * 1000.0 / fps_frames
 		worst_ms = win_worst * 1000.0
+		script_ms = win_script * 1000.0 / fps_frames
+		win_script = 0.0
 		win_worst = 0.0
 		fps_acc = 0.0
 		fps_frames = 0
@@ -731,6 +734,8 @@ func _process(delta):
 
 # Logs where the game runs slowly (camera and position), to find the heavy scenes. At most every 2 s.
 var slow_logged_at := -100.0
+var win_script := 0.0
+var script_ms := 0.0 # game logic (process + physics) per frame, averaged over the same 0.5 s as fps_value
 func _log_slow():
 	var tree := get_tree()
 	if !verbose or tree.paused or fps_value >= 27.0 or now - slow_logged_at < 2.0 or now < 15.0:
@@ -739,7 +744,7 @@ func _log_slow():
 	var cam := tree.root.get_camera_3d()
 	var sc: float = dyn_scale if dynamic else rscale
 	var scene = tree.current_scene
-	print("[nx slow] fps=%.1f ms=%.1f scale=%.2f scene=%s cam=%s pos=%s rot=%s draws=%d objs=%d prims=%dk" % [fps_value, ms_value, sc,
+	print("[nx slow] fps=%.1f ms=%.1f (game logic %.1f, rest = rendering/GPU) time %.2fx scale=%.2f scene=%s cam=%s pos=%s rot=%s draws=%d objs=%d prims=%dk" % [fps_value, ms_value, script_ms, Engine.time_scale, sc,
 		scene.name if scene else "?", String(cam.get_path()) if cam else "none",
 		str(cam.global_position.snapped(Vector3(0.1, 0.1, 0.1))) if cam else "", str(cam.global_rotation_degrees.snapped(Vector3(1, 1, 1))) if cam else "",
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
