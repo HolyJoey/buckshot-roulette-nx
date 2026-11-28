@@ -543,17 +543,21 @@ func _splatter_test():
 		await get_tree().process_frame
 	get_viewport().get_texture().get_image().save_png(dir + "/splat_before.png")
 	var old_t := g.transparency
-	g.material_override.set("albedo_texture", shooter.splatters[1])
-	g.transparency = 0.2
-	for i in 10:
-		await get_tree().process_frame
 	var m = g.material_override
-	print("[nx splat] visible %s in tree %s transparency %.2f | material %s mode %d alpha %.2f blend %d shading %d tex %s | layers %d cam cull %d" % [g.visible,
-			g.is_visible_in_tree(), g.transparency, m.get_class(), m.transparency, m.albedo_color.a, m.blend_mode, m.shading_mode,
-			m.albedo_texture.resource_path if m.albedo_texture else "none", g.layers, get_viewport().get_camera_3d().cull_mask])
-	get_viewport().get_texture().get_image().save_png(dir + "/splat_after.png")
+	g.transparency = 0.2
+	# The kill shot shows all four layers in turn and keeps the last one while it fades; two are VRAM-compressed (DXT1).
+	for i in shooter.splatters.size():
+		var tex: Texture2D = shooter.splatters[i]
+		m.set("albedo_texture", tex)
+		for f in 10:
+			await get_tree().process_frame
+		var img := tex.get_image()
+		print("[nx splat] layer %d: %s %dx%d image format %d | plane visible %s transparency %.2f, material mode %d alpha %.2f blend %d" % [i,
+				tex.resource_path, tex.get_width(), tex.get_height(), img.get_format() if img else -1, g.is_visible_in_tree(),
+				g.transparency, m.transparency, m.albedo_color.a, m.blend_mode])
+		get_viewport().get_texture().get_image().save_png(dir + "/splat_layer%d.png" % i)
 	g.transparency = old_t
-	print("[nx splat] saved splat_before.png / splat_after.png")
+	print("[nx splat] saved splat_before.png and splat_layer0-3.png")
 
 func _run_bench():
 	if bench != null or !ResourceLoader.exists("res://nx/NxBench.gd"):
