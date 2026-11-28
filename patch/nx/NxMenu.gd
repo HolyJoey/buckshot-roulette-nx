@@ -515,6 +515,7 @@ func _build_dev_tab():
 	_check(dv, "Retro screen filters (game's post-processing)", dev_screen_filters, func(on): dev_screen_filters = on; _apply_dev())
 	_check(dv, "Merge screen filters into one pass (same look)", dev_merge_filters, func(on): dev_merge_filters = on; _apply_dev())
 	_button(dv, "Run performance test here (about 1 minute)", _run_bench)
+	_button(dv, "Blood splatter test (saves 2 screenshots)", _splatter_test)
 	_button(dv, "Prepare shaders again on next start", func():
 		warmup_key = ""
 		lbl_info.text = "Shaders will be prepared on the next start." if _save() == OK else "Could not save.")
@@ -522,6 +523,37 @@ func _build_dev_tab():
 	dnote.text = "Live switches for measuring. Lights per object is under GRAPHICS (restart)."
 	dnote.modulate = Color(0.7, 0.7, 0.7)
 	dv.add_child(dnote)
+
+# Test aid: shows the game's blood splatter plane (as after killing the dealer) and saves the screen without and with it
+# next to the log, with the plane's state, to see whether the renderer draws it.
+func _splatter_test():
+	var shooter: Node = null
+	for n in get_tree().root.find_children("*", "", true, false):
+		var sc = n.get_script()
+		if sc and str(sc.resource_path).ends_with("ShotgunShooting.gd"):
+			shooter = n
+			break
+	if shooter == null:
+		lbl_info.text = "Start a game first (table)."
+		return
+	_toggle_menu()
+	var g: GeometryInstance3D = shooter.mat_splatter
+	var dir := "sdmc:/switch/buckshot_roulette" if DirAccess.dir_exists_absolute("sdmc:/switch/buckshot_roulette") else OS.get_user_data_dir()
+	for i in 10:
+		await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(dir + "/splat_before.png")
+	var old_t := g.transparency
+	g.material_override.set("albedo_texture", shooter.splatters[1])
+	g.transparency = 0.2
+	for i in 10:
+		await get_tree().process_frame
+	var m = g.material_override
+	print("[nx splat] visible %s in tree %s transparency %.2f | material %s mode %d alpha %.2f blend %d shading %d tex %s | layers %d cam cull %d" % [g.visible,
+			g.is_visible_in_tree(), g.transparency, m.get_class(), m.transparency, m.albedo_color.a, m.blend_mode, m.shading_mode,
+			m.albedo_texture.resource_path if m.albedo_texture else "none", g.layers, get_viewport().get_camera_3d().cull_mask])
+	get_viewport().get_texture().get_image().save_png(dir + "/splat_after.png")
+	g.transparency = old_t
+	print("[nx splat] saved splat_before.png / splat_after.png")
 
 func _run_bench():
 	if bench != null or !ResourceLoader.exists("res://nx/NxBench.gd"):
