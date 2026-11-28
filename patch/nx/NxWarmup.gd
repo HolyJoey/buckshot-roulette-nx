@@ -24,6 +24,13 @@ var bar: ProgressBar
 
 var scenes := {} # path -> PackedScene read here; handed to NxPreload afterwards (no second read from the SD card)
 var surfaces: Array = [] # [Mesh, surface index, Material or null, Skin or null]
+# Surfaces inside a SubViewport (its own 3D world, e.g. a small screen): those render without the scene's environment,
+# so without fog - one more shader combination, drawn in a last pass with no environment.
+var sv_surfaces: Array = []
+var cur_under_sv := false # the node being walked sits inside a SubViewport
+var cur: Array = surfaces # the list the surface passes draw
+var sv_pass := false # cur is sv_surfaces
+var fade_copies := {} # material_override instance id -> its alpha-blended copy (see _walk_node)
 var canvas_mats: Array = [] # ShaderMaterial for CanvasItems
 var particles: Array = [] # [process material, draw pass mesh, material_override or null]
 var envs: Array = [] # Environment, one per distinct shader-relevant setup (fog, sky)
@@ -45,7 +52,7 @@ static func key(lights_per_object: int, low_lighting: bool) -> String:
 	# (a shader constant) and low lighting (another material variant).
 	var exe := OS.get_executable_path()
 	# "v1": bump only when the set of warmed shaders changes.
-	var key := "v1|%s|%d|%d|%d|%s" % [Engine.get_version_info().string, FileAccess.get_modified_time(exe), lights_per_object, int(low_lighting), exe.get_file()]
+	var key := "v2|%s|%d|%d|%d|%s" % [Engine.get_version_info().string, FileAccess.get_modified_time(exe), lights_per_object, int(low_lighting), exe.get_file()]
 	# deko3d build: its GL version names the shader binary version and compiler options (compiled shaders from another
 	# combination are not reused, so the warm-up has to run again)
 	if RenderingServer.get_video_adapter_name().contains("deko3d"):
@@ -84,12 +91,24 @@ func _collect():
 		sm.shader = compat._merged()
 		sm.set_shader_parameter("nx_posterize", 1.0)
 		canvas_mats.append(sm)
-	print("[nx warmup] %d surfaces, %d canvas shaders, %d particle systems, %d environments in %d ms" % [surfaces.size(), canvas_mats.size(), particles.size(), envs.size(), Time.get_ticks_msec() - t0])
+	print("[nx warmup] %d surfaces (%d in SubViewports), %d canvas shaders, %d particle systems, %d environments in %d ms" % [surfaces.size(), sv_surfaces.size(), canvas_mats.size(), particles.size(), envs.size(), Time.get_ticks_msec() - t0])
 
 func _walk_scene(ps: PackedScene, depth: int):
 	var st := ps.get_state()
+	var sv_paths: Array = []
 	for i in st.get_node_count():
+		if st.get_node_type(i) == "SubViewport":
+			sv_paths.append(str(st.get_node_path(i)) + "/")
+	var outer := cur_under_sv # a scene instanced inside a SubViewport of the scene that contains it
+	for i in st.get_node_count():
+		var path := str(st.get_node_path(i))
+		var under := outer
+		for svp in sv_paths:
+			if path.begins_with(svp):
+				under = true
+		cur_under_sv = under
 		_walk_node(st, i, depth)
+	cur_under_sv = outer
 
 # One node of a scene (as data): what it draws (mesh surfaces, particles) and what it points at (nested scenes...).
 func _walk_node(st: SceneState, i: int, depth: int):
@@ -105,6 +124,16 @@ func _walk_node(st: SceneState, i: int, depth: int):
 		for s in mesh.get_surface_count():
 			var m: Material = node.material_override if node.material_override else node.surface_overrides.get(s, mesh.surface_get_material(s))
 			_add_surface(mesh, s, m, node.skin if node.skin is Skin else null)
+			# NxCompat fades objects (blood splatter, the shot texts) by switching their StandardMaterial3D override to
+			# alpha blending in play: another shader, compiled mid-game unless it is warmed here too.
+			var mo = node.material_override
+			if mo is StandardMaterial3D and mo.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+				var fm = fade_copies.get(mo.get_instance_id())
+				if fm == null:
+					fm = mo.duplicate()
+					fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+					fade_copies[mo.get_instance_id()] = fm
+				_add_surface(mesh, s, fm, node.skin if node.skin is Skin else null)
 	if node.process_material:
 		for pm in node.draw_passes:
 			particles.append([node.process_material, pm, node.material_override])
@@ -146,6 +175,9 @@ func _add_surface(mesh: Mesh, s: int, m: Material, skin: Skin = null):
 	if !seen.has(k):
 		seen[k] = true
 		surfaces.append([mesh, s, m, skin])
+	if cur_under_sv and !seen.has("sv" + k):
+		seen["sv" + k] = true
+		sv_surfaces.append([mesh, s, m, skin])
 
 # Follows scenes, arrays and script resources (e.g. the item definitions that point at item scenes).
 func _walk_value(v, depth: int):
@@ -201,7 +233,7 @@ func _place(n: Node3D, i: int):
 
 func _draw_surfaces(from: int, to: int):
 	for i in range(from, to):
-		var e = surfaces[i]
+		var e = cur[i]
 		var mi := MeshInstance3D.new()
 		mi.mesh = e[0]
 		var aabb: AABB = e[0].get_aabb()
@@ -289,32 +321,39 @@ func _process(_delta):
 
 # Per environment setup (fog/sky variants of the scene shader) every surface is drawn with and without the light.
 func _total() -> int:
-	return surfaces.size() * max(envs.size(), 1) * 2 + particles.size() + canvas_mats.size()
+	return surfaces.size() * max(envs.size(), 1) * 2 + sv_surfaces.size() * 2 + particles.size() + canvas_mats.size()
 
 func _next_env():
 	if env_node:
 		env_node.queue_free()
 		env_node = null
+	cur = surfaces
+	sv_pass = false
 	if env_idx < envs.size():
 		env_node = WorldEnvironment.new()
 		env_node.environment = envs[env_idx]
 		world_root.add_child(env_node)
+	elif env_idx == envs.size() and env_idx > 0:
+		cur = sv_surfaces # the last pass: no environment, only the SubViewport surfaces
+		sv_pass = true
 	stage = Stage.LIT
 	idx = 0
 
 func _surface_batch() -> int:
 	light.visible = stage == Stage.LIT
 	_clear_batch()
-	var to: int = min(idx + PER_FRAME, surfaces.size())
+	var to: int = min(idx + PER_FRAME, cur.size())
 	_draw_surfaces(idx, to)
 	idx = to
-	var done := idx + surfaces.size() * (env_idx * 2 + (1 if stage == Stage.UNLIT else 0))
-	if idx < surfaces.size():
+	var done: int = idx + surfaces.size() * (mini(env_idx, envs.size()) * 2 + (1 if stage == Stage.UNLIT and !sv_pass else 0))
+	if sv_pass:
+		done = surfaces.size() * max(envs.size(), 1) * 2 + idx + (sv_surfaces.size() if stage == Stage.UNLIT else 0)
+	if idx < cur.size():
 		return done
 	idx = 0
 	if stage == Stage.LIT:
 		stage = Stage.UNLIT
-	elif env_idx + 1 < envs.size():
+	elif env_idx + 1 < envs.size() or (!sv_pass and env_idx + 1 == envs.size() and !sv_surfaces.is_empty()):
 		env_idx += 1
 		stage = Stage.NEXT_ENV
 		wait = 2
@@ -332,8 +371,8 @@ func _particle_batch() -> int:
 	if idx >= particles.size():
 		stage = Stage.CANVAS
 		idx = 0
-		return surfaces.size() * max(envs.size(), 1) * 2 + particles.size()
-	return surfaces.size() * max(envs.size(), 1) * 2 + idx
+		return surfaces.size() * max(envs.size(), 1) * 2 + sv_surfaces.size() * 2 + particles.size()
+	return surfaces.size() * max(envs.size(), 1) * 2 + sv_surfaces.size() * 2 + idx
 
 func _canvas_batch() -> int:
 	_clear_batch()

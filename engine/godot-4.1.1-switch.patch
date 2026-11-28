@@ -9279,10 +9279,10 @@ index 0000000..4f38124
 +#endif
 diff --git a/platform/switch/nx_saltynx.cpp b/platform/switch/nx_saltynx.cpp
 new file mode 100644
-index 0000000..7b3aafb
+index 0000000..ba28d72
 --- /dev/null
 +++ b/platform/switch/nx_saltynx.cpp
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,215 @@
 +/**************************************************************************/
 +/*  nx_saltynx.cpp                                                        */
 +/**************************************************************************/
@@ -9382,7 +9382,21 @@ index 0000000..7b3aafb
 +	Handle port = INVALID_HANDLE;
 +	Result prc = svcConnectToNamedPort(&port, "SaltySD");
 +	if (R_FAILED(prc)) {
-+		snprintf(status, sizeof(status), "no SaltyNX connection (0x%x)", prc);
++		// 0x10801 (LimitReached) is this process's session limit, not SaltyNX: log how full it is and which title
++		// the port runs under (SaltyNX injects its own code into the title it starts).
++		Handle rl = INVALID_HANDLE;
++		s64 cur = -1, lim = -1;
++		u64 pid_title = 0;
++		svcGetInfo(&pid_title, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0);
++		u64 rl_raw = 0;
++		if (R_SUCCEEDED(svcGetInfo(&rl_raw, InfoType_ResourceLimit, INVALID_HANDLE, 0))) {
++			rl = Handle(rl_raw);
++			svcGetResourceLimitCurrentValue(&cur, rl, LimitableResource_Sessions);
++			svcGetResourceLimitLimitValue(&lim, rl, LimitableResource_Sessions);
++			svcCloseHandle(rl);
++		}
++		snprintf(status, sizeof(status), "no SaltyNX connection (0x%x; sessions %lld of %lld; title %016llx)", prc,
++				(long long)cur, (long long)lim, (unsigned long long)pid_title);
 +		return; // no SaltyNX
 +	}
 +	Service s;
