@@ -328,15 +328,6 @@ func _process(delta):
 
 func _apply(n, t: float, e):
 	var a: float = clamp(1.0 - t, 0.0, 1.0)
-	# Fully faded: not drawn at all (render layers 0; "visible" stays the game's). The renderer draws transparent
-	# objects even at alpha 0: the blood splatter plane in front of the camera was a full-screen blend every frame.
-	if a <= 0.001:
-		if !n.has_meta("nx_layers"):
-			n.set_meta("nx_layers", n.layers)
-			n.layers = 0
-	elif n.has_meta("nx_layers"):
-		n.layers = n.get_meta("nx_layers")
-		n.remove_meta("nx_layers")
 	if n is Label3D:
 		var c: Color = n.modulate
 		c.a = e[2] * a
