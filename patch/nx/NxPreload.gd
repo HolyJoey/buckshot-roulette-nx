@@ -31,6 +31,8 @@ const KEEP := {
 	"heaven": ["res://scenes/main.tscn"],
 	"win": ["res://scenes/main.tscn"],
 }
+# Scenes whose next scenes are loaded right away, during their own load, instead of in the background.
+const LOAD_NOW := ["main"]
 var verbose := false
 var loaded := {} # path -> PackedScene, kept so the cache holds it until the game uses it
 var pending: Array = [] # paths requested on the worker thread
@@ -83,6 +85,18 @@ func _on_scene(scene: Node):
 			queued.append(path)
 	queued = queued.filter(func(p): return p in next)
 	adopted.clear() # what is not needed next is released
+	if scene_name in LOAD_NOW:
+		# Before the scene's own _ready (this runs as its root enters the tree): part of the load the player waits
+		# through anyway. Loaded on the worker thread while the round runs, they froze the game for 40-45 ms twice at
+		# the round start (the loader and the game's own camera updates take turns on the renderer).
+		var t0 := Time.get_ticks_msec()
+		for path in queued.duplicate():
+			var res = ResourceLoader.load(path, "PackedScene")
+			if res:
+				loaded[path] = res
+			queued.erase(path)
+		if verbose:
+			print("[nx preload] %s: next scenes loaded with the scene in %d ms" % [scene_name, Time.get_ticks_msec() - t0])
 	_start_next()
 
 # One load at a time, in NEXT's order (the likeliest scene first): two loads side by side both finish late.
