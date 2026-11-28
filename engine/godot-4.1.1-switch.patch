@@ -9279,10 +9279,10 @@ index 0000000..4f38124
 +#endif
 diff --git a/platform/switch/nx_saltynx.cpp b/platform/switch/nx_saltynx.cpp
 new file mode 100644
-index 0000000..779fcc1
+index 0000000..9b8b4d0
 --- /dev/null
 +++ b/platform/switch/nx_saltynx.cpp
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,259 @@
 +/**************************************************************************/
 +/*  nx_saltynx.cpp                                                        */
 +/**************************************************************************/
@@ -9374,11 +9374,16 @@ index 0000000..779fcc1
 +// Runs first thing in userAppInit: SaltyNX's port connection counts against this process's session limit, which the
 +// sockets, audio and graphics services use up later (0x10801, LimitReached). The session is closed again right away;
 +// only the shared memory mapping stays. The log is not open yet, so the outcome is kept for nx_saltynx_report().
++static bool find_injected_block();
++
 +void nx_saltynx_init() {
 +	if (tried) {
 +		return;
 +	}
 +	tried = true;
++	if (find_injected_block()) {
++		return; // SaltyNX injected NX-FPS here (forwarder titles): its block is already in our memory, no IPC needed
++	}
 +	Handle port = INVALID_HANDLE;
 +	Result prc = svcConnectToNamedPort(&port, "SaltySD");
 +	if (R_FAILED(prc)) {
