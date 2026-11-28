@@ -761,10 +761,30 @@ index c095c41..6c08728 100644
  				spec = version->variants[p_variant].lookup_ptr(p_specialization);
  				_save_to_cache(version);
 diff --git a/drivers/gles3/shaders/scene.glsl b/drivers/gles3/shaders/scene.glsl
-index aa68feb..07e46fa 100644
+index aa68feb..05130be 100644
 --- a/drivers/gles3/shaders/scene.glsl
 +++ b/drivers/gles3/shaders/scene.glsl
-@@ -1314,7 +1314,9 @@ void main() {
+@@ -805,6 +805,9 @@ void light_process_omni(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
+ 	vec3 light_rel_vec = omni_lights[idx].position - vertex;
+ 	float light_length = length(light_rel_vec);
+ 	float omni_attenuation = get_omni_spot_attenuation(light_length, omni_lights[idx].inv_radius, omni_lights[idx].attenuation);
++	if (!(omni_attenuation > 0.0)) {
++		return; // out of range: everything below scales with the attenuation (Switch port: skip the work)
++	}
+ 	vec3 color = omni_lights[idx].color;
+ 	float size_A = 0.0;
+ 
+@@ -855,6 +858,9 @@ void light_process_spot(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
+ 	float scos = max(dot(-normalize(light_rel_vec), spot_dir), spot_lights[idx].cone_angle);
+ 	float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - spot_lights[idx].cone_angle));
+ 	spot_attenuation *= 1.0 - pow(spot_rim, spot_lights[idx].cone_attenuation);
++	if (!(spot_attenuation > 0.0)) {
++		return; // out of range or outside the cone: everything below scales with the attenuation (Switch port: skip)
++	}
+ 	vec3 color = spot_lights[idx].color;
+ 
+ 	float size_A = 0.0;
+@@ -1314,7 +1320,9 @@ void main() {
  	}
  #endif
  
@@ -775,7 +795,7 @@ index aa68feb..07e46fa 100644
  	frag_color.rgb *= exposure;
  	frag_color.rgb = apply_tonemapping(frag_color.rgb, white);
  	frag_color.rgb = linear_to_srgb(frag_color.rgb);
-@@ -1323,9 +1325,22 @@ void main() {
+@@ -1323,9 +1331,22 @@ void main() {
  	frag_color.rgb = apply_bcs(frag_color.rgb, bcs);
  #endif
  
@@ -2652,10 +2672,10 @@ index 0000000..17af8e6
 +} // namespace dkgl
 diff --git a/platform/switch/dkgl/dkgl_core.cpp b/platform/switch/dkgl/dkgl_core.cpp
 new file mode 100644
-index 0000000..d7f2f69
+index 0000000..f89aa29
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_core.cpp
-@@ -0,0 +1,523 @@
+@@ -0,0 +1,526 @@
 +/**************************************************************************/
 +/*  dkgl_core.cpp                                                         */
 +/**************************************************************************/
@@ -2909,6 +2929,8 @@ index 0000000..d7f2f69
 +	}
 +}
 +
++void reset_bound_ubos(); // dkgl_draw.cpp
++
 +static void begin_frame_recording() {
 +	dkCmdBufClear(g.cmd);
 +	cmd_chunk_index = 0;
@@ -2920,6 +2942,7 @@ index 0000000..d7f2f69
 +	g.targets_dirty = true;
 +	g.state_dirty = true;
 +	g.bound_program = ~0u;
++	reset_bound_ubos(); // new command list: bind everything again
 +}
 +
 +void submit() {
@@ -3181,10 +3204,10 @@ index 0000000..d7f2f69
 +} // namespace dkgl
 diff --git a/platform/switch/dkgl/dkgl_draw.cpp b/platform/switch/dkgl/dkgl_draw.cpp
 new file mode 100644
-index 0000000..acb9800
+index 0000000..f37287a
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_draw.cpp
-@@ -0,0 +1,761 @@
+@@ -0,0 +1,788 @@
 +/**************************************************************************/
 +/*  dkgl_draw.cpp                                                         */
 +/**************************************************************************/
@@ -3433,6 +3456,12 @@ index 0000000..acb9800
 +	}
 +}
 +
++// What the last draw bound (reset with the UBO cache, see reset_bound_ubos): identical rebinds are skipped.
++static uint32_t vtx_cache_count = ~0u;
++static bool vtx_cache_extents_valid = false;
++static DkResHandle tex_cache[MAX_TEXTURE_SLOTS];
++static uint32_t tex_cache_count = ~0u;
++
 +static bool bind_vertex_inputs(ProgramObj *p) {
 +	VertexArray *vao = g.st.vertex_array ? g.vertex_arrays.get(g.st.vertex_array) : &g.default_vao;
 +	if (!vao) {
@@ -3486,10 +3515,23 @@ index 0000000..acb9800
 +			extents[i] = { c.gpu, 16 };
 +		}
 +	}
-+	dkCmdBufBindVtxAttribState(g.cmd, attribs, count);
-+	dkCmdBufBindVtxBufferState(g.cmd, states, count);
-+	if (count) {
++	// Most draws use the same layout and buffers as the one before: skip the identical rebinds.
++	static DkVtxAttribState last_attribs[MAX_ATTRIBS];
++	static DkVtxBufferState last_states[MAX_ATTRIBS];
++	static DkBufExtents last_extents[MAX_ATTRIBS];
++	if (count != vtx_cache_count || memcmp(attribs, last_attribs, sizeof(attribs[0]) * count) != 0 ||
++			memcmp(states, last_states, sizeof(states[0]) * count) != 0) {
++		dkCmdBufBindVtxAttribState(g.cmd, attribs, count);
++		dkCmdBufBindVtxBufferState(g.cmd, states, count);
++		memcpy(last_attribs, attribs, sizeof(attribs[0]) * count);
++		memcpy(last_states, states, sizeof(states[0]) * count);
++		vtx_cache_count = count;
++		vtx_cache_extents_valid = false;
++	}
++	if (count && (!vtx_cache_extents_valid || memcmp(extents, last_extents, sizeof(extents[0]) * count) != 0)) {
 +		dkCmdBufBindVtxBuffers(g.cmd, 0, extents, count);
++		memcpy(last_extents, extents, sizeof(extents[0]) * count);
++		vtx_cache_extents_valid = true;
 +	}
 +	return true;
 +}
@@ -3588,12 +3630,15 @@ index 0000000..acb9800
 +	}
 +	DkResHandle handles[MAX_TEXTURE_SLOTS];
 +	uint32_t texture_count = 0;
-+	for (const Sampler &smp : p->glsl.samplers) {
++	for (Sampler &smp : p->glsl.samplers) {
 +		const uint32_t n = smp.array_size ? smp.array_size : 1;
++		if (smp.target < 0) {
++			smp.target = texture_target_index(smp.type); // once per program, not per draw
++		}
++		const int ti = smp.target;
 +		for (uint32_t e = 0; e < n; e++) {
 +			const uint32_t slot = smp.slot + e;
 +			const uint32_t unit = p->sampler_unit[slot];
-+			const int ti = texture_target_index(smp.type);
 +			handles[slot] = texture_handle(g.textures.get(g.st.textures[unit][ti]));
 +			texture_count = std::max(texture_count, slot + 1);
 +		}
@@ -3629,9 +3674,11 @@ index 0000000..acb9800
 +		bind_ubo(blk.slot, { b->mem.gpu + DkGpuAddr(bb.offset), (size + 15) & ~15u });
 +		buffer_mark_used(b);
 +	}
-+	if (texture_count) {
++	if (texture_count && (texture_count != tex_cache_count || memcmp(handles, tex_cache, sizeof(handles[0]) * texture_count) != 0)) {
 +		dkCmdBufBindTextures(g.cmd, DkStage_Vertex, 0, handles, texture_count);
 +		dkCmdBufBindTextures(g.cmd, DkStage_Fragment, 0, handles, texture_count);
++		memcpy(tex_cache, handles, sizeof(handles[0]) * texture_count);
++		tex_cache_count = texture_count;
 +	}
 +	trace_draw(p);
 +	return bind_vertex_inputs(p);
@@ -3639,6 +3686,9 @@ index 0000000..acb9800
 +
 +void reset_bound_ubos() {
 +	memset(bound_ubo, 0, sizeof(bound_ubo));
++	vtx_cache_count = ~0u;
++	vtx_cache_extents_valid = false;
++	tex_cache_count = ~0u;
 +}
 +
 +} // namespace dkgl
@@ -5054,10 +5104,10 @@ index 0000000..222e1b3
 +} // namespace dkgl
 diff --git a/platform/switch/dkgl/dkgl_glsl.h b/platform/switch/dkgl/dkgl_glsl.h
 new file mode 100644
-index 0000000..48edabf
+index 0000000..bb6770c
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_glsl.h
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,140 @@
 +/**************************************************************************/
 +/*  dkgl_glsl.h                                                           */
 +/**************************************************************************/
@@ -5131,6 +5181,7 @@ index 0000000..48edabf
 +	uint32_t slot = 0; // first texture binding
 +	uint32_t array_size = 0;
 +	int location = -1;
++	int target = -1; // texture target index (2D, array, 3D, cube), worked out on first use (dkgl_draw.cpp)
 +};
 +
 +struct Block {
