@@ -32,6 +32,7 @@ var cur: Array = surfaces # the list the surface passes draw
 var sv_pass := false # cur is sv_surfaces
 var stand_in: Mesh = null # the box loose 3D materials are drawn on (see _walk_value)
 var fade_copies := {} # material_override instance id -> its alpha-blended copy (see _walk_node)
+var unlit_copies := {} # smoke material instance id -> its unshaded copy (see _walk_node)
 var canvas_mats: Array = [] # ShaderMaterial for CanvasItems
 var particles: Array = [] # [process material, draw pass mesh, material_override or null]
 var envs: Array = [] # Environment, one per distinct shader-relevant setup (fog, sky)
@@ -53,7 +54,7 @@ static func key(lights_per_object: int, low_lighting: bool) -> String:
 	# (a shader constant) and low lighting (another material variant).
 	var exe := OS.get_executable_path()
 	# "v1": bump only when the set of warmed shaders changes.
-	var key := "v3|%s|%d|%d|%d|%s" % [Engine.get_version_info().string, FileAccess.get_modified_time(exe), lights_per_object, int(low_lighting), exe.get_file()]
+	var key := "v5|%s|%d|%d|%d|%s" % [Engine.get_version_info().string, FileAccess.get_modified_time(exe), lights_per_object, int(low_lighting), exe.get_file()]
 	# deko3d build: its GL version names the shader binary version and compiler options (compiled shaders from another
 	# combination are not reused, so the warm-up has to run again)
 	if RenderingServer.get_video_adapter_name().contains("deko3d"):
@@ -116,6 +117,8 @@ func _walk_node(st: SceneState, i: int, depth: int):
 	var inst := st.get_node_instance(i)
 	if inst:
 		_walk_value(inst, depth + 1)
+	if String(st.get_node_type(i)) in ["Label3D", "Sprite3D"]:
+		_add_sprite(st, i)
 	var node := {"mesh": null, "skin": null, "material_override": null, "process_material": null,
 		"surface_overrides": {}, "draw_passes": []}
 	for p in st.get_node_property_count(i):
@@ -138,6 +141,65 @@ func _walk_node(st: SceneState, i: int, depth: int):
 	if node.process_material:
 		for pm in node.draw_passes:
 			particles.append([node.process_material, pm, node.material_override])
+			# NxCompat draws the shotgun's smoke unshaded in play (NxCompat._unlit_smoke), another shader: warm that
+			# one as well, as particles and as a plain surface (it was compiled mid-game, 0.3-0.7 s, once per install).
+			if String(st.get_node_name(i)).begins_with("particle_smoke"):
+				var um := _unlit_copy(node.material_override if node.material_override else (pm.surface_get_material(0) if pm is Mesh and pm.get_surface_count() > 0 else null))
+				if um:
+					particles.append([node.process_material, pm, um])
+					if pm is Mesh:
+						_add_surface(pm, 0, um)
+
+# 3D text and sprites (the bathroom TV leaderboard, the waiver letters, "DEALER"/"YOU"...) have no material of
+# their own in the scene: Godot makes one from these node settings when they are drawn (it was compiled mid-game,
+# right after the main scene loaded). One stand-in node per distinct setup.
+const SPRITE_PROPS := ["shaded", "double_sided", "no_depth_test", "fixed_size", "alpha_cut", "alpha_scissor_threshold",
+	"alpha_hash_scale", "alpha_antialiasing_mode", "alpha_antialiasing_edge", "texture_filter", "billboard", "transparent",
+	"render_priority", "outline_render_priority", "texture", "outline_size"]
+func _add_sprite(st: SceneState, i: int):
+	var t := String(st.get_node_type(i))
+	var props := {}
+	for p in st.get_node_property_count(i):
+		var pn := String(st.get_node_property_name(i, p))
+		if pn in SPRITE_PROPS:
+			props[pn] = st.get_node_property_value(i, p)
+	if t == "Sprite3D" and !(props.get("texture") is Texture2D):
+		return # nothing drawn without a texture
+	var shape := props.duplicate()
+	shape.erase("texture")
+	var keys := shape.keys()
+	keys.sort()
+	var k := t
+	for pn in keys:
+		k += "|%s=%s" % [pn, str(shape[pn])]
+	if !seen.has(k):
+		seen[k] = true
+		surfaces.append([t, 0, props, null])
+	if cur_under_sv and !seen.has("sv" + k):
+		seen["sv" + k] = true
+		sv_surfaces.append([t, 0, props, null])
+
+func _make_sprite(e) -> Node3D:
+	var n = Label3D.new() if e[0] == "Label3D" else Sprite3D.new()
+	for pn in e[2]:
+		n.set(pn, e[2][pn])
+	n.fixed_size = false
+	if n is Label3D:
+		n.text = "Ag"
+		n.pixel_size = 0.015
+	else:
+		n.pixel_size = 0.5 / max(n.texture.get_width(), 1)
+	return n
+
+func _unlit_copy(m) -> Material:
+	if !(m is BaseMaterial3D) or m.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
+		return null
+	var c = unlit_copies.get(m.get_instance_id())
+	if c == null:
+		c = m.duplicate()
+		c.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		unlit_copies[m.get_instance_id()] = c
+	return c
 
 func _walk_property(node: Dictionary, pname: String, v, depth: int):
 	if pname in ["mesh", "skin", "material_override", "process_material"]:
@@ -242,6 +304,9 @@ func _place(n: Node3D, i: int):
 func _draw_surfaces(from: int, to: int):
 	for i in range(from, to):
 		var e = cur[i]
+		if e[0] is String:
+			_place(_make_sprite(e), i - from)
+			continue
 		var mi := MeshInstance3D.new()
 		mi.mesh = e[0]
 		var aabb: AABB = e[0].get_aabb()
