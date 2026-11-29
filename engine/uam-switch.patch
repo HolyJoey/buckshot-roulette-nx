@@ -1,19 +1,62 @@
+diff --git a/mesa-imported/codegen/nv50_ir_emit_gm107.cpp b/mesa-imported/codegen/nv50_ir_emit_gm107.cpp
+index 04717c8..a8f4af8 100644
+--- a/mesa-imported/codegen/nv50_ir_emit_gm107.cpp
++++ b/mesa-imported/codegen/nv50_ir_emit_gm107.cpp
+@@ -26,6 +26,8 @@
+ 
+ //#define GM107_DEBUG_SCHED_DATA
+ 
++extern "C" int uam_dual_issue; // nv50_ir_target_gm107.cpp
++
+ namespace nv50_ir {
+ 
+ class CodeEmitterGM107 : public CodeEmitter
+@@ -4128,7 +4130,7 @@ SchedDataCalculatorGM107::setDelay(Instruction *insn, int delay,
+       }
+    }
+ 
+-   if (lastDualIssued || !next || delay > 1 || !targ->canDualIssue(insn, next)) {
++   if (lastDualIssued || !next || delay > 1 || !(uam_dual_issue & 1) || !targ->canDualIssue(insn, next)) {
+       delay = CLAMP(delay, GM107_MIN_ISSUE_DELAY, GM107_MAX_ISSUE_DELAY);
+       lastDualIssued = false;
+    } else {
+diff --git a/mesa-imported/codegen/nv50_ir_peephole.cpp b/mesa-imported/codegen/nv50_ir_peephole.cpp
+index f12f68f..7af3fe4 100644
+--- a/mesa-imported/codegen/nv50_ir_peephole.cpp
++++ b/mesa-imported/codegen/nv50_ir_peephole.cpp
+@@ -4019,9 +4019,15 @@ isChainedCommutationLegal(Instruction *a, Instruction *b)
+    return true;
+ }
+ 
++} // namespace nv50_ir
++extern "C" int uam_dual_issue; // nv50_ir_target_gm107.cpp: bit 1 enables this pass
++namespace nv50_ir {
++
+ bool
+ PostRADualIssue::visit(BasicBlock *bb)
+ {
++   if (!(uam_dual_issue & 2))
++      return true;
+    const Target *target = prog->getTarget();
+    Instruction *i, *next, *check;
+ 
 diff --git a/mesa-imported/codegen/nv50_ir_target_gm107.cpp b/mesa-imported/codegen/nv50_ir_target_gm107.cpp
-index 50d0e80..4c30210 100644
+index 50d0e80..fcffa13 100644
 --- a/mesa-imported/codegen/nv50_ir_target_gm107.cpp
 +++ b/mesa-imported/codegen/nv50_ir_target_gm107.cpp
-@@ -288,9 +288,15 @@ getDualIssueClass(const Instruction *insn)
+@@ -288,9 +288,16 @@ getDualIssueClass(const Instruction *insn)
     }
  }
  
 +} // namespace nv50_ir
-+extern "C" { int uam_dual_issue = 1; } // uam_lib.h set_options(): 0 turns Maxwell dual issue off
++extern "C" { int uam_dual_issue = 3; } // uam_lib.h set_options(): bit 0 pairs instructions when emitting (stall 0 +
++// yield), bit 1 runs PostRADualIssue (moves instructions to make pairs); 0 turns Maxwell dual issue off
 +namespace nv50_ir {
 +
  bool
  TargetGM107::canDualIssue(const Instruction *a, const Instruction *b) const
  {
-+   if (!uam_dual_issue)
++   if (!(uam_dual_issue & 3))
 +      return false;
     if (!a->canCommuteDefDef(b) || !a->canCommuteDefSrc(b))
        return false;
@@ -206,7 +249,7 @@ index ea60677..a4180e5 100644
 +uam_lib_files = files('uam_lib.cpp')
 diff --git a/source/uam_lib.cpp b/source/uam_lib.cpp
 new file mode 100644
-index 0000000..104fa6e
+index 0000000..53dccf2
 --- /dev/null
 +++ b/source/uam_lib.cpp
 @@ -0,0 +1,40 @@
@@ -218,9 +261,9 @@ index 0000000..104fa6e
 +static int g_opt_level = 3;
 +extern "C" int uam_dual_issue;
 +
-+void set_options(int opt_level, bool dual_issue) {
++void set_options(int opt_level, int dual_issue) {
 +	g_opt_level = opt_level < 0 ? 0 : (opt_level > 3 ? 3 : opt_level);
-+	uam_dual_issue = dual_issue ? 1 : 0;
++	uam_dual_issue = dual_issue & 3; // bit 0: pair when emitting, bit 1: reorder to make pairs
 +}
 +
 +std::vector<uint8_t> compile(Stage stage, const char *glsl) {
@@ -252,7 +295,7 @@ index 0000000..104fa6e
 +} // namespace uamlib
 diff --git a/source/uam_lib.h b/source/uam_lib.h
 new file mode 100644
-index 0000000..572e3ed
+index 0000000..1d47bf2
 --- /dev/null
 +++ b/source/uam_lib.h
 @@ -0,0 +1,23 @@
@@ -272,7 +315,7 @@ index 0000000..572e3ed
 +
 +// Code generation options for later compiles: nv50_ir optimization level (0-3, default 3) and Maxwell dual-issue
 +// scheduling (uam's addition, default on).
-+void set_options(int opt_level, bool dual_issue);
++void set_options(int opt_level, int dual_issue); // dual_issue: bit 0 pairs when emitting, bit 1 reorders for pairs
 +
 +// Mesa's GLSL preprocessor alone (macros and #if expanded; #version and #extension lines kept).
 +// Returns false with the message in error on a preprocessor error.

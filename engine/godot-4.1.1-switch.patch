@@ -6124,10 +6124,10 @@ index 0000000..72433e8
 +} // extern "C"
 diff --git a/platform/switch/dkgl/dkgl_programs.cpp b/platform/switch/dkgl/dkgl_programs.cpp
 new file mode 100644
-index 0000000..73044ab
+index 0000000..f7fdfec
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_programs.cpp
-@@ -0,0 +1,715 @@
+@@ -0,0 +1,717 @@
 +/**************************************************************************/
 +/*  dkgl_programs.cpp                                                     */
 +/**************************************************************************/
@@ -6148,7 +6148,7 @@ index 0000000..73044ab
 +static constexpr uint32_t BINARY_VERSION = 5; // 2: vertex inputs stored (1 lost them); 3: feedback programs keep their vertex GLSL; 4: uam options stored; 5: pow fix
 +
 +// ---------------------------------------------------------------- compiler options
-+// DKGL_UAM_OPT (0-3, default 3) and DKGL_UAM_DUAL (0/1, default 0) set uam's optimization level and Maxwell dual issue
++// DKGL_UAM_OPT (0-3, default 3) and DKGL_UAM_DUAL (0-3, default 0: bit 0 pairing, bit 1 reordering) set uam's optimization level and Maxwell dual issue
 +// (nx_env.txt on the SD card). Program binaries remember them: a binary made with other options is compiled again.
 +// Dual issue is off by default: uam's dual-issue scheduling corrupted a colour channel in Godot's lit scene shaders
 +// (blue or green lost depending on the variant; verified against PC captures, 2026-11-25).
@@ -6157,10 +6157,12 @@ index 0000000..73044ab
 +	if (!word) {
 +		const char *o = getenv("DKGL_UAM_OPT"), *d = getenv("DKGL_UAM_DUAL");
 +		const int opt = o ? atoi(o) : 3;
-+		const bool dual = d ? atoi(d) != 0 : false;
++		// dual issue: bit 0 pairs instructions when emitting, bit 1 moves instructions to make pairs (1 = 3 before)
++		const int dual = d ? (atoi(d) & 3) : 0;
 +		uamlib::set_options(opt, dual);
-+		word = 0x80000000u | (uint32_t(opt) << 1) | (dual ? 1u : 0u);
-+		log("uam options: optimization level %d, dual issue %s", opt, dual ? "on" : "off");
++		word = 0x80000000u | (uint32_t(opt) << 2) | uint32_t(dual);
++		log("uam options: optimization level %d, dual issue %d (pairing %s, reordering %s)", opt, dual, (dual & 1) ? "on" : "off",
++				(dual & 2) ? "on" : "off");
 +	}
 +	return word;
 +}
@@ -6171,7 +6173,7 @@ index 0000000..73044ab
 +	static char buf[96];
 +	if (!buf[0]) {
 +		const uint32_t w = uam_options_word();
-+		snprintf(buf, sizeof(buf), "OpenGL ES 3.0 dkgl b%u uam-o%u-d%u", BINARY_VERSION, (w >> 1) & 3, w & 1);
++		snprintf(buf, sizeof(buf), "OpenGL ES 3.0 dkgl b%u uam-o%u-d%u", BINARY_VERSION, (w >> 2) & 3, w & 3);
 +	}
 +	return buf;
 +}
@@ -9224,10 +9226,10 @@ index 0000000..14ae6b7
 +} // extern "C"
 diff --git a/platform/switch/godot_switch.cpp b/platform/switch/godot_switch.cpp
 new file mode 100644
-index 0000000..df48dde
+index 0000000..148725d
 --- /dev/null
 +++ b/platform/switch/godot_switch.cpp
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,150 @@
 +#include "os_switch.h"
 +
 +#include "main/main.h"
@@ -9240,6 +9242,8 @@ index 0000000..df48dde
 +#include <unistd.h>
 +#include "nx.h"
 +#include "nx_saltynx.h"
++
++#include <string>
 +
 +static int nxlink_sock = -1;
 +
@@ -9308,6 +9312,32 @@ index 0000000..df48dde
 +			}
 +		}
 +		fclose(ef);
++	}
++	// Test aid for runs one after another without the SD card: each start takes the first line of nx_env_next.txt
++	// (NAME=VALUE) and removes it, so e.g. three starts test three compiler settings.
++	if (FILE *nf = fopen("sdmc:/switch/buckshot_roulette/nx_env_next.txt", "r")) {
++		std::string first, rest;
++		char line[256];
++		while (fgets(line, sizeof(line), nf)) {
++			if (first.empty() && line[0] != '#' && line[0] != '\n' && line[0] != '\r') {
++				first = line;
++			} else {
++				rest += line;
++			}
++		}
++		fclose(nf);
++		if (rest.find('=') == std::string::npos) {
++			remove("sdmc:/switch/buckshot_roulette/nx_env_next.txt");
++		} else if (FILE *wf = fopen("sdmc:/switch/buckshot_roulette/nx_env_next.txt", "w")) {
++			fputs(rest.c_str(), wf);
++			fclose(wf);
++		}
++		first.erase(first.find_last_not_of("\r\n") + 1);
++		const size_t eq = first.find('=');
++		if (eq != std::string::npos) {
++			setenv(first.substr(0, eq).c_str(), first.substr(eq + 1).c_str(), 1);
++			printf("[nx] env (this start) %s\n", first.c_str());
++		}
 +	}
 +	OS_Switch os(argv0);
 +	printf("[nx] OS created\n");

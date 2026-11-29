@@ -24,6 +24,10 @@ func _ready():
 	process_priority = 10000 # after the game's own scripts: its camera code would undo a fixed camera
 	var adapter := RenderingServer.get_video_adapter_name().to_lower()
 	tag = "deko" if adapter.contains("deko") else ("zink" if adapter.contains("zink") else adapter.get_slice(" ", 0))
+	# the compiler settings (dkgl GL_VERSION "... uam-o3-d1") in the name, for runs that compare them
+	var api := RenderingServer.get_video_adapter_api_version()
+	if api.contains("uam-"):
+		tag += "_" + api.get_slice("uam-", 1).get_slice(" ", 0)
 	print("[nx refshot] capturing as '%s' into %s" % [tag, out_dir])
 
 func _node(script_name: String) -> Node:
