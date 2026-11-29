@@ -516,6 +516,7 @@ func _build_dev_tab():
 	_check(dv, "Merge screen filters into one pass (same look)", dev_merge_filters, func(on): dev_merge_filters = on; _apply_dev())
 	_button(dv, "Run performance test here (about 1 minute)", _run_bench)
 	_button(dv, "Blood splatter test (saves 2 screenshots)", _splatter_test)
+	_button(dv, "Shot smoke test at the table (about 20 s)", _smoke_test)
 	_button(dv, "Prepare shaders again on next start", func():
 		warmup_key = ""
 		lbl_info.text = "Shaders will be prepared on the next start." if _save() == OK else "Could not save.")
@@ -556,6 +557,59 @@ func _splatter_test():
 				ap.current_animation, ap.current_animation_position if ap.is_playing() else -1.0, ap.is_playing(), g.is_visible_in_tree()])
 		get_viewport().get_texture().get_image().save_png(dir + "/splat_flow_%d.png" % at)
 	print("[nx splat] saved splat_before.png and splat_flow_*.png")
+
+# Test aid: the shotgun's muzzle smoke (82 lit, transparent quads ~14 m wide, 10 s life) and what it costs the GPU.
+# Fires it and measures the next 3 s, for a few ways of drawing it; results in the log and on the info line.
+func _smoke_test():
+	var smoke: GPUParticles3D = null
+	for n in get_tree().root.find_children("particle_smoke muzzle", "GPUParticles3D", true, false):
+		if String(n.get_path()).contains("shotgun main parent"):
+			smoke = n
+	if smoke == null:
+		lbl_info.text = "Sit at the table first."
+		return
+	_toggle_menu()
+	var mat: BaseMaterial3D = smoke.material_override if smoke.material_override else smoke.draw_pass_1.surface_get_material(0)
+	var shading := mat.shading_mode
+	var amount := smoke.amount
+	# uncapped and at a fixed resolution while measuring, as the performance test does
+	var saved_vsync := DisplayServer.window_get_vsync_mode()
+	var saved_dynamic := dynamic
+	dynamic = false
+	_set_scale(rscale)
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var results := []
+	for variant in ["none", "as is", "unshaded", "half amount", "as is again"]:
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED if variant == "unshaded" else shading
+		smoke.amount = amount / 2 if variant == "half amount" else amount
+		for f in 20:
+			await get_tree().process_frame
+		if variant != "none":
+			smoke.restart()
+			smoke.emitting = true
+		var t0 := Time.get_ticks_usec()
+		var last := t0
+		var frames := 0
+		var worst := 0
+		while Time.get_ticks_usec() - t0 < 3000000:
+			await get_tree().process_frame
+			var now := Time.get_ticks_usec()
+			worst = max(worst, now - last)
+			last = now
+			frames += 1
+		var avg := (last - t0) / 1000.0 / frames
+		results.append("%s %.1f ms (worst %d)" % [variant, avg, worst / 1000])
+		print("[nx smoke] %-12s avg %.1f ms (%.1f fps), worst %d ms" % [variant, avg, 1000.0 / avg, worst / 1000])
+		smoke.emitting = false
+		for f in 4:
+			await get_tree().process_frame
+	DisplayServer.window_set_vsync_mode(saved_vsync)
+	dynamic = saved_dynamic
+	mat.shading_mode = shading
+	smoke.amount = amount
+	smoke.restart()
+	smoke.emitting = false
+	lbl_info.text = "Smoke: " + ", ".join(results)
 
 func _run_bench():
 	if bench != null or !ResourceLoader.exists("res://nx/NxBench.gd"):
