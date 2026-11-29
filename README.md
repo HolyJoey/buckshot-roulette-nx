@@ -64,11 +64,6 @@ mod, `BuckshotRouletteNX-crossplay-mod-*.zip` from the release:
   ONLINE page does the same).
 - Everyone needs the same game version: the Switch pack is built from a Steam copy, so update both together.
 
-## Status Monitor
-
-With SaltyNX installed, Status Monitor shows the game's frame rate. Open the Status Monitor overlay after the game
-has started (it looks for the game when the overlay opens).
-
 ## Building
 
 See [docs/ADVANCED.md](docs/ADVANCED.md) and [engine/README.md](engine/README.md).
