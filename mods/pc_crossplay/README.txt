@@ -23,6 +23,8 @@ Play (crossplay)
   - Same network (LAN): SEARCH FOR LOBBIES lists the lobbies on your network; no code needed.
   - If someone cannot get in: they find their own code (Switch: + > ONLINE > Show my code; PC: F7, which also copies
     it), the host copies that code and presses F8 (Switch: + > ONLINE > let a player in), and they join again.
+  - Port forwarded by hand (host only: UDP 41950 to this PC)? Press F9 so your codes always use port 41950, then
+    create the lobby again. F9 again turns it off.
   - Everyone needs the same game version (the Switch pack is built from a Steam copy of the same version).
   - A code contains your internet address: share it only with people you play with.
 

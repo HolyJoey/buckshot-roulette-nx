@@ -54,6 +54,7 @@ var real_steam: Object = null # GodotSteam, when this runs as the PC crossplay m
 var my_id := 0
 var my_name := ""
 var lobby_id := 0
+var forced_port := false
 
 const LOBBY_DISTANCE_FILTER_CLOSE = 0
 const LOBBY_DISTANCE_FILTER_DEFAULT = 1
@@ -72,6 +73,7 @@ func _init() -> void:
 	if cfg.load(path) == OK:
 		my_id = int(cfg.get_value("mp", "id", 0))
 		my_name = String(cfg.get_value("mp", "name", ""))
+		forced_port = bool(cfg.get_value("mp", "forced_port", false))
 	if my_id <= 0:
 		randomize()
 		my_id = (randi() & 0x3FFFFFFF) * 1000003 + (randi() & 0xFFFFF) + 1
@@ -81,6 +83,7 @@ func _init() -> void:
 		cfg.set_value("mp", "name", my_name)
 	cfg.save(path)
 	net = load((get_script() as Script).resource_path.get_base_dir().path_join("SteamNet.gd")).new(my_id, my_name)
+	net.forced_port = forced_port
 	net.lobby_ready.connect(_on_lobby_ready)
 	net.join_result.connect(_on_join_result)
 	net.member_entered.connect(_on_member_entered)
@@ -127,6 +130,18 @@ func nx_add_player_code(code: int) -> bool:
 
 func nx_open() -> void:
 	net.open()
+
+# "My router forwards port 41950" (a port forwarded by hand): codes always carry the game's own port.
+func nx_forced_port() -> bool:
+	return forced_port
+
+func nx_set_forced_port(on: bool) -> void:
+	forced_port = on
+	net.forced_port = on
+	var cfg := ConfigFile.new()
+	cfg.load("user://nx_multiplayer.cfg")
+	cfg.set_value("mp", "forced_port", on)
+	cfg.save("user://nx_multiplayer.cfg")
 
 func steamInit(_retrieve_stats := true, _app_id := 0, _embed_callbacks := false) -> Dictionary:
 	return {"status": 1, "verbal": "Steam stand-in (multiplayer over codes)"}

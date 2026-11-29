@@ -20,6 +20,7 @@ var last_scene: Node
 # Keys (the Switch has these in its + menu, ONLINE tab):
 #   F7  show (and copy) this player's own code: for a host that cannot be reached, the joining player's code
 #   F8  host: let in the player whose code is on the clipboard (both routers then open toward each other)
+#   F9  "my router forwards port 41950" on/off (a port forward set up by hand: codes then always use that port)
 var toast: Label
 var toast_until := 0
 
@@ -162,6 +163,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_say("Your code: %d (copied)" % code, 20.0)
 		else:
 			_say("No internet address found (no connection, or the network blocks it).")
+	elif k.keycode == KEY_F9 and st.has_method("nx_set_forced_port"):
+		st.nx_set_forced_port(not st.nx_forced_port())
+		if st.nx_forced_port():
+			_say("Port forward ON: codes use port 41950. Host again.", 8.0)
+		else:
+			_say("Port forward OFF: codes use the port the router reports.", 6.0)
 	elif k.keycode == KEY_F8:
 		var code := DisplayServer.clipboard_get().strip_edges()
 		if code.length() == 18 and code.is_valid_int() and st.nx_add_player_code(int(code)):

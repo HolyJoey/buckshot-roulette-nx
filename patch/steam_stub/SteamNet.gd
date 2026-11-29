@@ -47,6 +47,9 @@ var my_id := 0
 var my_name := "Player"
 var public_ip := ""
 var public_port := 0
+# "My router forwards port 41950": codes use this socket's own port instead of the one STUN saw. A port forwarded by
+# hand keeps working when a router gives outgoing packets another port (the STUN port would then be the wrong one).
+var forced_port := false
 var stun_tid := PackedByteArray()
 var stun_done := false
 var stun_sent_ms := 0
@@ -118,7 +121,9 @@ static func parse_code(code: int) -> Array:
 	return [int_to_ip(ip), port]
 
 func my_code() -> int:
-	return make_code(public_ip, public_port) if public_ip != "" else 0
+	if public_ip == "":
+		return 0
+	return make_code(public_ip, udp.get_local_port() if forced_port and bound else public_port)
 
 # ---------------------------------------------------------------- socket, STUN, UPnP
 

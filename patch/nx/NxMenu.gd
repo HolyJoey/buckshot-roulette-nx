@@ -791,6 +791,15 @@ func _build_online_tab():
 	note.text = "Only needed when a player cannot join: they tap Show my code,\nthe host enters it here, then they join again."
 	note.modulate = Color(0.7, 0.7, 0.7)
 	o.add_child(note)
+	var st0 = get_node_or_null("/root/Steam")
+	if st0 and st0.has_method("nx_forced_port"):
+		_check(o, "My router forwards port 41950 to this Switch", st0.nx_forced_port(), func(on: bool):
+			st0.nx_set_forced_port(on)
+			_refresh_online())
+		var fnote := Label.new()
+		fnote.text = "Only for a port forward set up by hand in the router (UDP 41950):\nyour code then always uses that port. Host again after changing it."
+		fnote.modulate = Color(0.7, 0.7, 0.7)
+		o.add_child(fnote)
 	lbl_mp_status = Label.new()
 	o.add_child(lbl_mp_status)
 	_refresh_online()
