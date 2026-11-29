@@ -559,7 +559,7 @@ func _splatter_test():
 	print("[nx splat] saved splat_before.png and splat_flow_*.png")
 
 # Test aid: the shotgun's muzzle smoke (82 lit, transparent quads ~14 m wide, 10 s life) and what it costs the GPU.
-# Fires it and measures the next 3 s: none, as is, lit by only the 2 or 1 strongest lamps; results in the log and on
+# Fires it and measures the next 3 s: none, as is, unlit with a tint for the lamps' light; results in the log and on
 # the info line.
 func _smoke_test():
 	var smoke: GPUParticles3D = null
@@ -580,12 +580,12 @@ func _smoke_test():
 	_set_scale(rscale)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	var results := []
-	for variant in ["none", "as is", "2 lamps", "1 lamp", "as is again"]:
-		mat.shading_mode = shading
-		smoke.amount = amount
+	var albedo := mat.albedo_color
+	var tint := _smoke_tint(smoke)
+	for variant in ["none", "as is", "unlit tinted"]:
 		var undo := []
-		if variant == "2 lamps" or variant == "1 lamp":
-			undo = _limit_lights(smoke, 2 if variant == "2 lamps" else 1)
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED if variant == "unlit tinted" else shading
+		mat.albedo_color = Color(albedo.r * tint.r, albedo.g * tint.g, albedo.b * tint.b, albedo.a) if variant == "unlit tinted" else albedo
 		for f in 20:
 			await get_tree().process_frame
 		if variant != "none":
@@ -610,11 +610,41 @@ func _smoke_test():
 			await get_tree().process_frame
 	DisplayServer.window_set_vsync_mode(saved_vsync)
 	dynamic = saved_dynamic
+	mat.albedo_color = albedo
 	mat.shading_mode = shading
 	smoke.amount = amount
 	smoke.restart()
 	smoke.emitting = false
 	lbl_info.text = "Smoke: " + ", ".join(results)
+
+# The light a lit smoke quad gets at the emitter, as a colour to multiply its albedo with when drawn unshaded: the
+# lamps in reach (Godot's omni/spot attenuation, an average facing of 0.5) plus a colour ambient light.
+var smoke_tint_scale := 1.0
+func _smoke_tint(g: Node3D) -> Color:
+	var pos := g.global_position
+	var e := Color(0, 0, 0)
+	for l in get_tree().root.find_children("*", "Light3D", true, false):
+		if l is DirectionalLight3D or !l.is_visible_in_tree() or l.light_energy <= 0.001:
+			continue
+		var r: float = l.omni_range if l is OmniLight3D else l.spot_range
+		var decay: float = l.omni_attenuation if l is OmniLight3D else l.spot_attenuation
+		var d: float = l.global_position.distance_to(pos)
+		if d >= r:
+			continue
+		var nd := pow(d / r, 4.0)
+		var att := pow(max(1.0 - nd, 0.0), 2.0) * pow(max(d, 0.0001), -decay)
+		# as the renderer feeds it (rasterizer_scene_gles3.cpp): linear colour, lamps that cast shadows on PC dimmed by
+		# their own factor or 0.4; Lambert's 1/PI cancels the renderer's PI
+		var k: float = l.light_energy * att * 0.5
+		if l.shadow_enabled:
+			k *= l.light_indirect_energy if l.light_indirect_energy != 1.0 else 0.4
+		e += l.light_color.srgb_to_linear() * k
+	var env: Environment = get_viewport().find_world_3d().environment if get_viewport().find_world_3d() else null
+	if env and env.ambient_light_source == Environment.AMBIENT_SOURCE_COLOR:
+		e += env.ambient_light_color * env.ambient_light_energy
+	e = Color(e.r * smoke_tint_scale, e.g * smoke_tint_scale, e.b * smoke_tint_scale)
+	print("[nx smoke] tint for unlit smoke: %.3f %.3f %.3f (scale %.2f)" % [e.r, e.g, e.b, smoke_tint_scale])
+	return e
 
 # Lights only the given object with its n strongest lamps (by brightness at its position): the object moves to render
 # layer 20 alone, which the other lamps leave out of their cull mask. Returns what to undo.
