@@ -36,7 +36,7 @@ index d66e5f5..1e769b9 100644
  	GLES3::RenderTarget *rt = GLES3::TextureStorage::get_singleton()->get_render_target(p_render_target);
  
 diff --git a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_scene_gles3.cpp
-index e6e7dd6..ead4ddd 100644
+index e6e7dd6..5d0bdb2 100644
 --- a/drivers/gles3/rasterizer_scene_gles3.cpp
 +++ b/drivers/gles3/rasterizer_scene_gles3.cpp
 @@ -64,35 +64,142 @@ uint32_t RasterizerSceneGLES3::geometry_instance_get_pair_mask() {
@@ -185,7 +185,7 @@ index e6e7dd6..ead4ddd 100644
 +			}
  		}
 +		SWAP(order[i], order[best]);
-+	}
+ 	}
 +	uint32_t used = keep;
 +	if (nx_light_threshold > 0.0f && used > 1) {
 +		const float cut = score[order[0]] * nx_light_threshold;
@@ -195,7 +195,7 @@ index e6e7dd6..ead4ddd 100644
 +	}
 +	for (uint32_t i = 0; i < used; i++) {
 +		r_lights.push_back(p_candidates[order[i]]);
- 	}
++	}
 +	return used;
  }
  
@@ -227,7 +227,7 @@ index e6e7dd6..ead4ddd 100644
  
  		light_data.color[0] = linear_col.r * energy;
  		light_data.color[1] = linear_col.g * energy;
-@@ -1715,10 +1832,195 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
+@@ -1715,10 +1832,208 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
  	glBindBuffer(GL_UNIFORM_BUFFER, 0);
  }
  
@@ -235,7 +235,11 @@ index e6e7dd6..ead4ddd 100644
 +// keeps its edges. Sharpness from ProjectSettings "nx/sharpness" (0 = plain bilinear, 1 = strongest).
 +static GLuint nx_cas_program = 0;
 +static GLint nx_cas_u_src = -1, nx_cas_u_texel = -1, nx_cas_u_sharp = -1;
-+static GLint nx_cas_u_exposure = -1, nx_cas_u_white = -1, nx_cas_u_tonemapper = -1, nx_cas_u_bcs = -1;
++static GLint nx_cas_u_exposure = -1, nx_cas_u_white = -1, nx_cas_u_tonemapper = -1, nx_cas_u_bcs = -1, nx_cas_u_stage = -1;
++// Sharpening in two passes: stage 1 tonemaps every scene pixel once into this half-float image, stage 2 sharpens from it.
++// In one pass each pixel was tonemapped five times (itself and as a neighbour of four others).
++static GLuint nx_cas_tm_tex = 0, nx_cas_tm_fbo = 0;
++static Size2i nx_cas_tm_size;
 +
 +static GLuint nx_cas_compile(GLenum type, const char *src) {
 +	GLuint s = glCreateShader(type);
@@ -267,6 +271,7 @@ index e6e7dd6..ead4ddd 100644
 +precision highp float;
 +uniform sampler2D src;
 +uniform vec2 texel;
++uniform int stage; // 0: all in one (no sharpening), 1: tonemap only, 2: sharpen tonemapped input and finish
 +uniform float sharp;
 +uniform float exposure;
 +uniform float white;
@@ -371,14 +376,21 @@ index e6e7dd6..ead4ddd 100644
 +}
 +
 +void main() {
-+	float inv_w = tonemapper == 3 ? aces_inv_white() : 1.0;
 +	vec4 e4 = texture(src, uv);
-+	vec3 e = tm(e4.rgb, inv_w);
++	if (stage == 1) {
++		frag = vec4(tm(e4.rgb, tonemapper == 3 ? aces_inv_white() : 1.0), e4.a);
++		return;
++	}
++	if (stage == 0) {
++		frag = vec4(clamp(finish(tm(e4.rgb, tonemapper == 3 ? aces_inv_white() : 1.0)), 0.0, 1.0), e4.a);
++		return;
++	}
++	vec3 e = e4.rgb;
 +	if (sharp > 0.0) {
-+		vec3 b = tm(texture(src, uv + vec2(0.0, -texel.y)).rgb, inv_w);
-+		vec3 d = tm(texture(src, uv + vec2(-texel.x, 0.0)).rgb, inv_w);
-+		vec3 f = tm(texture(src, uv + vec2(texel.x, 0.0)).rgb, inv_w);
-+		vec3 h = tm(texture(src, uv + vec2(0.0, texel.y)).rgb, inv_w);
++		vec3 b = texture(src, uv + vec2(0.0, -texel.y)).rgb;
++		vec3 d = texture(src, uv + vec2(-texel.x, 0.0)).rgb;
++		vec3 f = texture(src, uv + vec2(texel.x, 0.0)).rgb;
++		vec3 h = texture(src, uv + vec2(0.0, texel.y)).rgb;
 +		vec3 mn = min(e, min(min(b, d), min(f, h)));
 +		vec3 mx = max(e, max(max(b, d), max(f, h)));
 +		vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));
@@ -412,6 +424,7 @@ index e6e7dd6..ead4ddd 100644
 +	nx_cas_u_white = glGetUniformLocation(p, "white");
 +	nx_cas_u_tonemapper = glGetUniformLocation(p, "tonemapper");
 +	nx_cas_u_bcs = glGetUniformLocation(p, "bcs");
++	nx_cas_u_stage = glGetUniformLocation(p, "stage");
 +	return true;
 +}
 +
@@ -423,7 +436,7 @@ index e6e7dd6..ead4ddd 100644
  
  	Ref<RenderSceneBuffersGLES3> rb;
  	if (p_render_buffers.is_valid()) {
-@@ -1798,6 +2100,13 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1798,6 +2113,13 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  	Size2i screen_size;
  	screen_size.x = rb->width;
  	screen_size.y = rb->height;
@@ -437,7 +450,7 @@ index e6e7dd6..ead4ddd 100644
  
  	bool use_wireframe = get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_WIREFRAME;
  
-@@ -1806,7 +2115,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1806,7 +2128,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  		tonemap_ubo.exposure = environment_get_exposure(render_data.environment);
  		tonemap_ubo.white = environment_get_white(render_data.environment);
  		tonemap_ubo.tonemapper = int32_t(environment_get_tone_mapper(render_data.environment));
@@ -452,7 +465,7 @@ index e6e7dd6..ead4ddd 100644
  
  	if (scene_state.tonemap_buffer == 0) {
  		// Only create if using 3D
-@@ -1916,8 +2232,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1916,8 +2245,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  		}
  	}
  
@@ -469,7 +482,7 @@ index e6e7dd6..ead4ddd 100644
  
  	glCullFace(GL_BACK);
  	glEnable(GL_CULL_FACE);
-@@ -1980,7 +2302,21 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1980,7 +2315,21 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  	}
  
  	if (!keep_color) {
@@ -492,7 +505,7 @@ index e6e7dd6..ead4ddd 100644
  	}
  	RENDER_TIMESTAMP("Render Opaque Pass");
  	uint64_t spec_constant_base_flags = 0;
-@@ -2018,24 +2354,24 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -2018,24 +2367,24 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  
  	if (scene_state.used_screen_texture || scene_state.used_depth_texture) {
  		texture_storage->copy_scene_to_backbuffer(rt, scene_state.used_screen_texture, scene_state.used_depth_texture);
@@ -522,7 +535,7 @@ index e6e7dd6..ead4ddd 100644
  	}
  
  	RENDER_TIMESTAMP("Render 3D Transparent Pass");
-@@ -2051,6 +2387,46 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -2051,6 +2400,77 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  		glFrontFace(GL_CCW);
  	}
  
@@ -552,6 +565,37 @@ index e6e7dd6..ead4ddd 100644
 +			glUniform1i(nx_cas_u_tonemapper, tonemap_ubo.tonemapper);
 +			glUniform4f(nx_cas_u_bcs, tonemap_ubo.bcs[0], tonemap_ubo.bcs[1], tonemap_ubo.bcs[2], tonemap_ubo.bcs[3]);
 +			glBindVertexArray(sky_globals.screen_triangle_array);
++			int stage = 0;
++			if (sharpness > 0.0f) {
++				// stage 1: tonemap into a half-float image the size of the scene buffer
++				if (nx_cas_tm_size != screen_size || !nx_cas_tm_tex) {
++					if (!nx_cas_tm_tex) {
++						glGenTextures(1, &nx_cas_tm_tex);
++						glGenFramebuffers(1, &nx_cas_tm_fbo);
++					}
++					glBindTexture(GL_TEXTURE_2D, nx_cas_tm_tex);
++					glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, screen_size.x, screen_size.y, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
++					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
++					glBindFramebuffer(GL_FRAMEBUFFER, nx_cas_tm_fbo);
++					glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, nx_cas_tm_tex, 0);
++					nx_cas_tm_size = screen_size;
++					glBindTexture(GL_TEXTURE_2D, rb->scaled_color);
++				}
++				glBindFramebuffer(GL_FRAMEBUFFER, nx_cas_tm_fbo);
++				glViewport(0, 0, screen_size.x, screen_size.y);
++				glUniform1i(nx_cas_u_stage, 1);
++				glDrawArrays(GL_TRIANGLES, 0, 3);
++				// stage 2: sharpen from it into the render target
++				glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
++				glViewport(0, 0, rt->size.x, rt->size.y);
++				glBindTexture(GL_TEXTURE_2D, nx_cas_tm_tex);
++				stage = 2;
++			}
++			glUniform1i(nx_cas_u_stage, stage);
 +			glDrawArrays(GL_TRIANGLES, 0, 3);
 +			glBindVertexArray(0);
 +			glBindTexture(GL_TEXTURE_2D, 0);
@@ -569,7 +613,7 @@ index e6e7dd6..ead4ddd 100644
  	if (rb.is_valid()) {
  		_render_buffers_debug_draw(rb, p_shadow_atlas, p_occluder_debug_tex);
  	}
-@@ -2660,6 +3036,11 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
+@@ -2660,6 +3080,11 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
  		global_defines += "\n#define MAX_LIGHT_DATA_STRUCTS " + itos(config->max_renderable_lights) + "\n";
  		global_defines += "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(MAX_DIRECTIONAL_LIGHTS) + "\n";
  		global_defines += "\n#define MAX_FORWARD_LIGHTS uint(" + itos(config->max_lights_per_object) + ")\n";
