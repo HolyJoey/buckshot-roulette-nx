@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Buckshot Roulette NX Builder</title>
+<meta name="description" content="Make the Switch version of Buckshot Roulette from your own Steam copy, in the browser. Nothing is uploaded.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=VT323&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one narrow column like a terminal printout; three steps stacked, each a "shell" slot that fills as you go. */
+:root {
+  --bg: #0e0d0c;          /* unlit room */
+  --panel: #171513;       /* table wood in the dark */
+  --line: #2c2824;
+  --fg: #e8e1d3;          /* bone text, like the game's menu */
+  --muted: #9a9183;
+  --brass: #c9a24a;       /* shell brass: the accent */
+  --brass-dim: #6e5a2c;
+  --live: #b23a2e;        /* live shell: errors and the one warning */
+  --blank: #5f7d8c;       /* blank shell: neutral info */
+  --ok: #8fae6b;
+  --display: "VT323", "Courier New", monospace;
+  --body: "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.6; }
+.wrap { max-width: 760px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 64px; }
+.scan { position: fixed; inset: 0; pointer-events: none; background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 2px, rgba(0,0,0,.18) 2px 3px); z-index: 5; }
+@media (prefers-reduced-motion: reduce) { .scan { display: none; } }
+.mock { font-family: var(--mono); font-size: 12px; color: var(--muted); border: 1px dashed var(--line); padding: 6px 10px; margin-bottom: 28px; }
+header { display: grid; gap: 6px; margin-bottom: 30px; }
+h1 { font-family: var(--display); font-weight: 400; font-size: clamp(44px, 9vw, 72px); line-height: .9; letter-spacing: .02em; margin: 0; text-wrap: balance; }
+h1 span { color: var(--brass); }
+.lede { color: var(--muted); max-width: 60ch; margin: 6px 0 0; }
+.facts { display: flex; flex-wrap: wrap; gap: 8px 18px; font-family: var(--mono); font-size: 12.5px; color: var(--muted); margin-top: 10px; }
+.facts b { color: var(--fg); font-weight: 500; }
+
+.rack { display: flex; gap: 10px; align-items: center; margin: 4px 0 26px; }
+.shell { width: 16px; height: 40px; border-radius: 3px 3px 2px 2px; border: 1px solid var(--line); background: var(--panel); position: relative; transition: background .4s; }
+.shell::after { content: ""; position: absolute; left: -1px; right: -1px; bottom: -1px; height: 10px; border-radius: 0 0 2px 2px; background: var(--brass-dim); }
+.shell.done { background: var(--live); }
+.shell.done::after { background: var(--brass); }
+.rack small { font-family: var(--mono); color: var(--muted); font-size: 12px; margin-left: 6px; }
+
+.step { border-top: 1px solid var(--line); padding-block: 22px 26px; display: grid; grid-template-columns: 74px 1fr; gap: 0 18px; }
+.step .no { font-family: var(--display); font-size: 44px; line-height: 1; color: var(--brass-dim); }
+.step.active .no, .step.finished .no { color: var(--brass); }
+.step > div { min-width: 0; }
+.step h2 { font-family: var(--display); font-weight: 400; font-size: 30px; line-height: 1; letter-spacing: .03em; margin: 2px 0 8px; }
+.step p { margin: 0 0 12px; max-width: 62ch; }
+.step.locked { opacity: .45; }
+@media (max-width: 520px) { .step { grid-template-columns: 1fr; } .step .no { font-size: 32px; margin-bottom: 4px; } }
+
+.drop { border: 1px dashed var(--brass-dim); background: var(--panel); padding: 22px; display: grid; gap: 10px; justify-items: start; }
+.drop.over { border-color: var(--brass); }
+.btn { font: 500 15px var(--body); color: var(--bg); background: var(--brass); border: 0; padding: 10px 18px; cursor: pointer; }
+.btn.ghost { background: transparent; color: var(--fg); border: 1px solid var(--line); }
+.btn:focus-visible, .ghost:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+.btn[disabled] { opacity: .4; cursor: default; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.where { font-size: 13.5px; color: var(--muted); }
+code, .path { font-family: var(--mono); font-size: 13px; background: #1f1c19; padding: 1px 5px; overflow-wrap: anywhere; }
+
+.picked { display: grid; grid-template-columns: 64px 1fr; gap: 14px; align-items: center; background: var(--panel); border: 1px solid var(--line); padding: 14px; }
+.icon img { width: 100%; height: 100%; display: block; image-rendering: auto; }
+.err { color: #e7b4ab; border-left: 3px solid var(--live); padding: 6px 0 6px 12px; margin: 12px 0 0; max-width: 62ch; font-size: 14px; }
+.log li.bad { color: #e7b4ab; }
+.log li.bad .m { color: var(--live); }
+.picked { margin-bottom: 10px; }
+.icon { width: 64px; height: 64px; background: repeating-linear-gradient(45deg, #221f1b 0 6px, #1a1815 6px 12px); border: 1px solid var(--line); display: grid; place-items: center; font: 11px var(--mono); color: var(--muted); text-align: center; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; font-size: 13.5px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+.log { list-style: none; margin: 0 0 14px; padding: 0; font-family: var(--mono); font-size: 13px; display: grid; gap: 4px; }
+.log li { display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; color: var(--muted); }
+.log li.doing { color: var(--fg); }
+.log li.ok { color: var(--fg); }
+.log li.ok .m { color: var(--ok); }
+.log li .n { font-variant-numeric: tabular-nums; }
+progress { width: 100%; height: 8px; appearance: none; border: 0; background: var(--line); margin-bottom: 14px; }
+progress::-webkit-progress-bar { background: var(--line); }
+progress::-webkit-progress-value { background: var(--brass); }
+progress::-moz-progress-bar { background: var(--brass); }
+
+.tree { font-family: var(--mono); font-size: 13px; background: var(--panel); border: 1px solid var(--line); padding: 12px 14px; margin: 0 0 14px; overflow-x: auto; white-space: pre; line-height: 1.7; }
+.tree .d { color: var(--muted); }
+.tree .f { color: var(--brass); }
+ol.sw { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; max-width: 62ch; }
+.note { border-left: 3px solid var(--blank); padding: 4px 0 4px 12px; color: var(--muted); font-size: 13.5px; max-width: 62ch; }
+.note.warn { border-color: var(--live); }
+
+footer { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 22px; display: grid; gap: 18px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px 28px; }
+.cols h3 { font-family: var(--display); font-weight: 400; font-size: 24px; margin: 0 0 4px; letter-spacing: .03em; }
+.cols p { margin: 0; color: var(--muted); font-size: 13.5px; }
+a { color: var(--brass); text-underline-offset: 3px; }
+.small { font-size: 12.5px; color: var(--muted); }
+</style>
+<script src="app.js" defer></script>
+</head>
+<body>
+<div class="scan" aria-hidden="true"></div>
+<div class="wrap">
+  <header>
+    <h1>BUCKSHOT ROULETTE <span>NX</span></h1>
+    <p class="lede">Make the Switch version from your own Steam copy, right here in the browser. Your game file never leaves this computer; you get one zip to copy onto the SD card.</p>
+    <div class="facts"><span>Port <b id="portVersion">1.0.0</b></span><span>Game <b>v2.2.x</b> (Steam)</span><span>Output <b>~800 MB</b> zip</span><span>Needs a <b>PC or Steam Deck</b> with the game</span></div>
+  </header>
+
+  <div class="rack" aria-label="Progress">
+    <div class="shell" id="s1"></div><div class="shell" id="s2"></div><div class="shell" id="s3"></div>
+    <small id="rackText">0 of 3 loaded</small>
+  </div>
+
+  <section class="step active" id="step1">
+    <div class="no">1</div>
+    <div>
+      <h2>PICK YOUR GAME FILE</h2>
+      <p>In Steam: right-click <b>Buckshot Roulette</b> &gt; Manage &gt; Browse local files. Open the game's folder and pick the program.</p>
+      <input type="file" id="game" hidden>
+      <div class="drop" id="drop">
+        <div class="row"><button class="btn" id="pick" type="button">Choose file</button></div>
+        <div class="where">Windows: <code>Buckshot Roulette_windows\Buckshot Roulette.exe</code><br>Linux / Steam Deck: <code>Buckshot Roulette_linux/Buckshot Roulette.x86_64</code><br>Or drop it here.</div>
+      </div>
+      <div class="picked" id="picked" hidden>
+        <div class="icon" id="gameIcon"></div>
+        <dl class="kv">
+          <dt>File</dt><dd id="pFile"></dd>
+          <dt>Game</dt><dd id="pGame"></dd>
+          <dt>Size</dt><dd id="pSize"></dd>
+          <dt>Icon</dt><dd id="pIcon"></dd>
+        </dl>
+      </div>
+      <div class="row" id="repickRow" hidden><button class="btn ghost" id="repick" type="button">Pick another file</button></div>
+      <p class="err" id="err1" role="alert" hidden></p>
+    </div>
+  </section>
+
+  <section class="step locked" id="step2">
+    <div class="no">2</div>
+    <div>
+      <h2>BUILD</h2>
+      <p>Takes a minute or two. Keep this tab open.</p>
+      <progress id="bar" max="1" value="0"></progress>
+      <ul class="log" id="log">
+        <li data-k="read"><span class="m">·</span><span>Read the game data</span><span class="n"></span></li>
+        <li data-k="port"><span class="m">·</span><span>Add the port's scripts and settings</span><span class="n"></span></li>
+        <li data-k="icon"><span class="m">·</span><span>Put the game icon on the Switch program</span><span class="n"></span></li>
+        <li data-k="zip"><span class="m">·</span><span>Write the zip</span><span class="n"></span></li>
+      </ul>
+      <div class="row">
+        <button class="btn" id="build" type="button" disabled>Build</button>
+        <span class="small" id="saveText"></span>
+        <a id="again" hidden>Save it again</a>
+      </div>
+      <p class="err" id="err2" role="alert" hidden></p>
+    </div>
+  </section>
+
+  <section class="step locked" id="step3">
+    <div class="no">3</div>
+    <div>
+      <h2>COPY TO THE SD CARD</h2>
+      <p>Extract <code>BuckshotRouletteNX.zip</code> to the root of the SD card. It contains:</p>
+<pre class="tree"><span class="d">SD card/</span>
+└─ <span class="d">switch/</span>
+   └─ <span class="d">buckshot_roulette/</span>
+      ├─ <span class="f">buckshot_roulette.nro</span>   the game program, with your game's icon
+      └─ <span class="f">buckshot_roulette.pck</span>   the game, from your copy</pre>
+      <ol class="sw">
+        <li>Start any game while holding <b>R</b> to open the homebrew menu (not the album: it has too little memory).</li>
+        <li>Pick <b>Buckshot Roulette</b>.</li>
+        <li>The first start shows "Preparing shaders" for about 5 minutes. Later starts skip it.</li>
+      </ol>
+      <div class="note warn">Updated the game on Steam? Build again: the pack has to match the game version your friends play.</div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="cols">
+      <div><h3>PLAY WITH PC</h3><p>PC players join Switch lobbies with the crossplay mod. One-click installer for Windows and Linux / Steam Deck, and a menu switch back to normal Steam lobbies. <a href="https://github.com/HolyJoey/buckshot-roulette-nx/releases/latest">Download the mod</a></p></div>
+      <div><h3>RATHER USE A SCRIPT?</h3><p>The same build also runs offline on your PC or Steam Deck: <code>build_pack.bat</code> (Windows) or <code>build_pack.sh</code> (Linux, Steam Deck, macOS) in the release zip. <a href="https://github.com/HolyJoey/buckshot-roulette-nx/releases/latest">Releases</a></p></div>
+    </div>
+    <p class="small">Buckshot Roulette is © Mike Klubnika. This fan port contains no game files and is not affiliated with the game's developer. Source and licenses: <a href="https://github.com/HolyJoey/buckshot-roulette-nx">GitHub</a>.</p>
+  </footer>
+</div>
+</body>
+</html>
