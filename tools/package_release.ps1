@@ -27,3 +27,17 @@ $zip = Join-Path $root "dist/$name.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path "$stage/*" -DestinationPath $zip
 Get-Item $zip | Select-Object FullName, Length
+
+# The PC crossplay mod: installers at the top, the mod files (override.cfg, nx_crossplay/) under mod/.
+# (Compress-Archive does not keep the Linux scripts' run permission: package_release.sh does.)
+$mod = Join-Path $root "dist/BuckshotRouletteNX-crossplay-mod-$Version"
+$p = Join-Path $root "mods/pc_crossplay"
+if (Test-Path $mod) { Remove-Item -Recurse -Force $mod }
+New-Item -ItemType Directory -Force "$mod/mod/nx_crossplay" | Out-Null
+Copy-Item "$root/LICENSES/GPL-3.0.md", "$p/README.txt", "$p/Install (Windows).bat", "$p/Uninstall (Windows).bat", "$p/install-linux.sh", "$p/uninstall-linux.sh" $mod
+Copy-Item "$p/override.cfg", "$p/install-windows.ps1" "$mod/mod/"
+Copy-Item "$p/nx_crossplay/NxCrossplay.gd", "$root/patch/steam_stub/SteamStub.gd", "$root/patch/steam_stub/SteamNet.gd" "$mod/mod/nx_crossplay/"
+$modZip = "$mod.zip"
+if (Test-Path $modZip) { Remove-Item -Force $modZip }
+Compress-Archive -Path "$mod/*" -DestinationPath $modZip
+Get-Item $modZip | Select-Object FullName, Length

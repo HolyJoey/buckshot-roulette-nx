@@ -3,8 +3,19 @@ extends Node
 ## At start-up the game's multiplayer scripts (res://multiplayer) are pointed at "NxSteam" (this mod's SteamStub.gd +
 ## SteamNet.gd) instead of Steam's lobbies and P2P networking. Everything else stays real Steam (achievements,
 ## leaderboards, your name and ID). Remove override.cfg and the nx_crossplay folder to undo it.
+## The main menu gets a "MULTIPLAYER: CROSSPLAY / STEAM" line: in STEAM mode (applied at the next start) nothing is
+## patched and the game's normal Steam lobbies work as before.
 
 const ROOT := "res://multiplayer"
+const SETTINGS := "user://nx_crossplay/settings.cfg"
+const MENU_SCENE := "res://scenes/menu.tscn"
+
+var crossplay := true        # the mode this run started with
+var crossplay_saved := true  # the mode for the next start
+var menu_label: Label
+var menu_button_class: Node
+var menu_button: Button
+var last_scene: Node
 
 # Keys (the Switch has these in its + menu, ONLINE tab):
 #   F7  show (and copy) this player's own code: for a host that cannot be reached, the joining player's code
@@ -13,6 +24,14 @@ var toast: Label
 var toast_until := 0
 
 func _init() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS) == OK:
+		crossplay = String(cfg.get_value("mode", "multiplayer", "crossplay")) != "steam"
+	crossplay_saved = crossplay
+	if not crossplay:
+		print("[nx crossplay] multiplayer mode STEAM: the game's own Steam lobbies, nothing patched")
+		return
 	var patched := 0
 	for path in _scripts(ROOT):
 		var s = load(path)
@@ -30,8 +49,7 @@ func _init() -> void:
 				patched += 1
 			else:
 				push_warning("[nx crossplay] could not reload " + path)
-	print("[nx crossplay] multiplayer over codes: %d scripts use NxSteam" % patched)
-	process_mode = Node.PROCESS_MODE_ALWAYS
+	print("[nx crossplay] multiplayer mode CROSSPLAY: %d scripts use NxSteam" % patched)
 
 func _ready() -> void:
 	var layer := CanvasLayer.new()
@@ -47,6 +65,79 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if toast and toast.text != "" and Time.get_ticks_msec() > toast_until:
 		toast.text = ""
+	var scene := get_tree().current_scene
+	if scene != last_scene:
+		last_scene = scene
+		if scene and scene.scene_file_path == MENU_SCENE:
+			_add_menu_line(scene)
+
+# One more line under EXIT, made from the game's own EXIT entry (same font, hover sound, mouse and controller focus).
+func _add_menu_line(scene: Node) -> void:
+	var screen := scene.find_child("main screen", true, false)
+	var manager = scene.find_child("menu manager", true, false)
+	if screen == null or manager == null:
+		return
+	var src_label := screen.get_node_or_null("button_exit") as Label
+	var src_button := screen.get_node_or_null("true button_exit") as Button
+	var above := screen.get_node_or_null("true button_credits") as Button
+	if src_label == null or src_button == null or above == null or screen.get_node_or_null("button_credits") == null:
+		return
+	var label := src_label.duplicate() as Label
+	label.name = "button_nx crossplay"
+	label.position += src_label.position - (screen.get_node("button_credits") as Label).position
+	screen.add_child(label)
+	var button := src_button.duplicate() as Button
+	button.name = "true button_nx crossplay"
+	button.position.y += src_button.position.y - above.position.y
+	screen.add_child(button)
+	menu_button = button
+	var bc = button.get_child(0)
+	if bc and "isActive" in bc:
+		bc.alias = "nx crossplay"
+		if bc.ui == src_label:
+			bc.ui = label
+		if bc.t == src_label:
+			bc.t = label
+		bc.is_pressed.connect(_toggle_mode)
+		manager.buttons.append(bc)  # the menu switches it off with the others during scene changes
+		menu_button_class = bc
+	# controller: EXIT <-> this line
+	src_button.focus_neighbor_bottom = src_button.get_path_to(button)
+	button.focus_neighbor_top = button.get_path_to(src_button)
+	button.focus_neighbor_bottom = NodePath()
+	menu_label = label
+	_update_menu_label()
+
+func _update_menu_label() -> void:
+	if menu_label == null or not is_instance_valid(menu_label):
+		return
+	var text := "MULTIPLAYER: " + ("CROSSPLAY" if crossplay_saved else "STEAM")
+	if crossplay_saved != crossplay:
+		text += " (AFTER RESTART)"
+	menu_label.text = text
+	if menu_button_class and is_instance_valid(menu_button_class) and menu_button_class.adding_cursor:
+		menu_button_class.orig = text
+	# the game's menu buttons are invisible boxes over their (centred) text: size this one to the new text
+	if menu_button and is_instance_valid(menu_button):
+		var font := menu_label.get_theme_font("font")
+		var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, menu_label.get_theme_font_size("font_size")).x * menu_label.scale.x
+		var h := menu_button.size.y * menu_button.scale.y
+		var centre := menu_label.get_global_rect().get_center().x
+		menu_button.scale = Vector2.ONE
+		menu_button.size = Vector2(w, h)
+		menu_button.global_position.x = centre - w / 2.0
+
+func _toggle_mode() -> void:
+	crossplay_saved = not crossplay_saved
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS)
+	cfg.set_value("mode", "multiplayer", "crossplay" if crossplay_saved else "steam")
+	cfg.save(SETTINGS)
+	_update_menu_label()
+	if crossplay_saved != crossplay:
+		_say("Multiplayer will use %s after you restart the game." % ("crossplay codes (Switch + PC)" if crossplay_saved else "normal Steam lobbies"))
+	else:
+		toast.text = ""
 
 func _say(text: String, seconds := 8.0) -> void:
 	print("[nx crossplay] ", text)
@@ -59,7 +150,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if k == null or not k.pressed or k.echo:
 		return
 	var st = get_node_or_null("/root/NxSteam")
-	if st == null:
+	if st == null or not crossplay:
 		return
 	if k.keycode == KEY_F7:
 		st.nx_open()

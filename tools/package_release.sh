@@ -25,12 +25,15 @@ cp -r "$ROOT/LICENSES" "$STAGE/"
 
 (cd "$STAGE" && zip -qr "../$NAME.zip" .)
 
-# The PC crossplay mod: override.cfg + nx_crossplay/ (its patcher and the same multiplayer scripts as the Switch).
+# The PC crossplay mod: installers at the top, the mod files (override.cfg, nx_crossplay/) under mod/.
 MOD="$ROOT/dist/BuckshotRouletteNX-crossplay-mod-$VERSION"
+P="$ROOT/mods/pc_crossplay"
 rm -rf "$MOD" "$MOD.zip"
-mkdir -p "$MOD/nx_crossplay"
-cp "$ROOT/mods/pc_crossplay/override.cfg" "$ROOT/mods/pc_crossplay/README.txt" "$MOD/"
-cp "$ROOT/mods/pc_crossplay/nx_crossplay/NxCrossplay.gd" "$ROOT"/patch/steam_stub/SteamStub.gd "$ROOT"/patch/steam_stub/SteamNet.gd "$MOD/nx_crossplay/"
+mkdir -p "$MOD/mod/nx_crossplay"
+cp "$ROOT/LICENSES/GPL-3.0.md" "$P/README.txt" "$P/Install (Windows).bat" "$P/Uninstall (Windows).bat" "$P/install-linux.sh" "$P/uninstall-linux.sh" "$MOD/"
+chmod +x "$MOD"/*.sh
+cp "$P/override.cfg" "$P/install-windows.ps1" "$MOD/mod/"
+cp "$P/nx_crossplay/NxCrossplay.gd" "$ROOT"/patch/steam_stub/SteamStub.gd "$ROOT"/patch/steam_stub/SteamNet.gd "$MOD/mod/nx_crossplay/"
 (cd "$MOD" && zip -qr "../$(basename "$MOD").zip" .)
 ls -la "$MOD.zip"
 ls -la "$ROOT/dist/$NAME.zip"
