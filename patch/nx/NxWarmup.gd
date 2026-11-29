@@ -53,7 +53,7 @@ static func key(lights_per_object: int, low_lighting: bool) -> String:
 	# (a shader constant) and low lighting (another material variant).
 	var exe := OS.get_executable_path()
 	# "v1": bump only when the set of warmed shaders changes.
-	var key := "v2|%s|%d|%d|%d|%s" % [Engine.get_version_info().string, FileAccess.get_modified_time(exe), lights_per_object, int(low_lighting), exe.get_file()]
+	var key := "v3|%s|%d|%d|%d|%s" % [Engine.get_version_info().string, FileAccess.get_modified_time(exe), lights_per_object, int(low_lighting), exe.get_file()]
 	# deko3d build: its GL version names the shader binary version and compiler options (compiled shaders from another
 	# combination are not reused, so the warm-up has to run again)
 	if RenderingServer.get_video_adapter_name().contains("deko3d"):

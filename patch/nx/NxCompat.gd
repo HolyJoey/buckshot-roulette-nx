@@ -67,7 +67,24 @@ func _set_shadow_factor(l: Light3D):
 func _reads_screen(m: ShaderMaterial) -> bool:
 	return m.shader != null and m.shader.code.contains("hint_screen_texture")
 
+# The shotgun's smoke (muzzle: 82 quads ~14 m wide for 10 s; chamber: 17) is lit per pixel on every layer: right after
+# a shot that was 8-10 ms a frame at the table and 145-170 ms frames when it filled the screen (dealer kill, defib).
+# Drawn unshaded, with its albedo tinted to the lamps' light it got (warm beige, matched against lit renders at the
+# table), it costs ~0.3 ms and looks the same. Also for the warm-up's copies, so the unshaded shader is ready.
+const SMOKE_TINT := Color(1.2, 0.8, 0.45)
+func _unlit_smoke(n: Node):
+	if !(n is GPUParticles3D) or !String(n.name).begins_with("particle_smoke") or !String(n.get_path()).contains("shotgun main parent"):
+		return
+	var m = n.material_override if n.material_override else (n.draw_pass_1.surface_get_material(0) if n.draw_pass_1 else null)
+	if !(m is BaseMaterial3D) or m.has_meta("nx_unlit_smoke") or m.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
+		return
+	m.set_meta("nx_unlit_smoke", true)
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var c: Color = m.albedo_color
+	m.albedo_color = Color(c.r * SMOKE_TINT.r, c.g * SMOKE_TINT.g, c.b * SMOKE_TINT.b, c.a)
+
 func _on_node_added(n: Node):
+	_unlit_smoke(n)
 	if _in_warmup(n):
 		if n is GeometryInstance3D:
 			_collect_materials(n)
