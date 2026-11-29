@@ -11,15 +11,25 @@ game with the frame-rate lock off; the default 30 fps lock keeps it perfectly st
 
 ## Install
 
+**The easy way: the [builder website](https://holyjoey.github.io/buckshot-roulette-nx/).** Pick your game file
+(Steam: right-click Buckshot Roulette > Manage > Browse local files) and it makes one zip with everything, in your
+browser; nothing is uploaded. Extract the zip to the root of your SD card and continue at step 4.
+
+**Or with the scripts** (offline; needs [Python 3](https://www.python.org/downloads/)):
 1. Download `BuckshotRouletteNX-1.0.0.zip` from the [latest release](https://github.com/HolyJoey/buckshot-roulette-nx/releases/latest) and extract it on your PC.
-2. Build the game pack from your Steam copy (needs [Python 3](https://www.python.org/downloads/)):
+2. Build the game pack from your Steam copy. This also puts the game's own icon on the Switch program.
    - Windows: run `build_pack.bat`. If the game is not in the default Steam folder, drag `Buckshot Roulette.exe` onto it.
    - Linux / macOS / Steam Deck: run `sh build_pack.sh`, or `sh build_pack.sh "/path/to/Buckshot Roulette.exe"`
      (the Linux Steam build works too: `.../Buckshot Roulette_linux/Buckshot Roulette.x86_64`).
 3. Copy the `switch` folder to the root of your SD card. This creates `sdmc:/switch/buckshot_roulette/`.
+
+Then:
+
 4. Launch **Buckshot Roulette** from the homebrew menu, opened through a game (hold **R** while starting any game).
    The first start shows "Preparing shaders" for a few minutes (about 5); later starts skip it. It runs once more
    after you install a new version of the NRO.
+
+After a game update on Steam, build again: everyone you play with needs the same game version.
 
 ## Controls
 
@@ -52,6 +62,16 @@ The host's router is asked to open the port automatically (UPnP); otherwise both
 each other (hole punching). Very strict or shared connections (some mobile and fibre providers) cannot connect.
 Note: a code contains the host's internet address, so only share it with people you play with.
 
+**If joining still doesn't work: forward a port by hand.** Only the host does this.
+1. In your router's settings, forward **UDP port 41950** to the host's Switch or PC. Give that device a fixed
+   address in the router (often called DHCP reservation), so the forward keeps pointing at it.
+2. Switch: **+ > ONLINE > My router forwards port 41950 to this Switch**. PC with the crossplay mod: press **F9**.
+3. Create the lobby again and share the new code. Players join as usual; nothing changes on their side.
+
+This doesn't help when your provider shares one internet address between many customers (CGNAT, common on mobile
+and some fibre connections: the internet address your router shows differs from the one websites see), or when
+the network blocks the address lookup (the code then only works on your local network).
+
 **Same network (LAN):** SEARCH FOR LOBBIES lists the lobbies on your network; no code needed.
 
 **Crossplay with PC:** PC players with the Steam version can join Switch lobbies (and host them) with the crossplay
@@ -60,8 +80,8 @@ mod, `BuckshotRouletteNX-crossplay-mod-*.zip` from the release:
   It finds the game in your Steam libraries by itself. Uninstall the same way with the Uninstall scripts.
 - The PC main menu then has **MULTIPLAYER: CROSSPLAY**. Select it to switch to **MULTIPLAYER: STEAM** (the game's
   normal Steam lobbies, with nothing changed) and back; the change applies the next time you start the game.
-- On PC, F7 shows and copies your own code and F8 lets in the player whose code is on the clipboard (the Switch's
-  ONLINE page does the same).
+- On PC, F7 shows and copies your own code, F8 lets in the player whose code is on the clipboard and F9 turns
+  "my router forwards port 41950" on and off (the Switch's ONLINE page has the same three).
 - Everyone needs the same game version: the Switch pack is built from a Steam copy, so update both together.
 
 ## Building

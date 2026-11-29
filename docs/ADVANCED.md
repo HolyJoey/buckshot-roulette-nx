@@ -93,6 +93,9 @@ calls over UDP:
   local network.
 - A lobby code is the host's public address (from STUN) packed into 18 digits. The host asks its router to forward
   the port (UPnP); "let a player in" sends to the joining player's address so both routers open (hole punching).
+- "My router forwards port 41950" (Switch: + > ONLINE, PC mod: F9, stored in `user://nx_multiplayer.cfg`): codes
+  carry the socket's own port instead of the STUN port, for a port forwarded by hand on a router that gives outgoing
+  packets another port.
 - LAN: the host announces its lobby every second by broadcast; SEARCH FOR LOBBIES also asks "who hosts?" and hosts
   answer straight to the asking player, for networks that drop broadcasts to the announcement port.
 - Messages are reliable and ordered (resent every 200 ms), split into pieces of 1100 bytes; the host relays between
@@ -186,6 +189,16 @@ writes Godot 4 packs (standalone or embedded in an executable); releases ship it
 
 `tools/make_nx_patch.py` builds `nx_patch.pck` from `patch/nx`. Copy it next to the NRO to test script changes
 without rebuilding the whole pack.
+
+The release NRO carries no game art. `tools/nro_icon.py` (called by `make_switch_pck.py --icon-nro`, so by
+`build_pack.bat` / `build_pack.sh`) takes the game's own icon (`res://misc/icon1.png`) from the player's game data,
+scales it to the 256x256 JPEG the homebrew menu shows and stores it in the NRO's asset section (plain Python).
+
+The builder website is `site/` (`index.html`, `app.js`): the same pack as `make_switch_pck.py`, byte for byte, built
+in the browser from the player's file (nothing is uploaded), with the icon put on the NRO and both in one zip.
+`tools/publish_site.sh <release NRO> <version>` adds `manifest.json` and the port's files (from
+`make_switch_pck.py --manifest`) and the NRO, and pushes it all to the `gh-pages` branch; run it for every release.
+With `--local <dir>` it only assembles the site, to test it with `python3 -m http.server`.
 
 ## Licenses
 
