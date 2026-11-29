@@ -29,6 +29,6 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
-python3 pc/make_switch_pck.py "$EXE" switch/buckshot_roulette/buckshot_roulette.pck || { echo "Building the pack failed."; exit 1; }
+python3 pc/make_switch_pck.py "$EXE" switch/buckshot_roulette/buckshot_roulette.pck --icon-nro switch/buckshot_roulette/buckshot_roulette.nro || { echo "Building the pack failed."; exit 1; }
 echo
 echo "Done. Copy the \"switch\" folder to the root of your SD card."

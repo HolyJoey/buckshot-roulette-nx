@@ -22,7 +22,7 @@ if not defined PY (
   exit /b 1
 )
 
-%PY% "pc\make_switch_pck.py" "%EXE%" "switch\buckshot_roulette\buckshot_roulette.pck"
+%PY% "pc\make_switch_pck.py" "%EXE%" "switch\buckshot_roulette\buckshot_roulette.pck" --icon-nro "switch\buckshot_roulette\buckshot_roulette.nro"
 if errorlevel 1 (
   echo Building the pack failed.
   pause

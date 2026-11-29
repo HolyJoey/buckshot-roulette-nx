@@ -9,13 +9,17 @@ original file plus:
 
   res://nx/*.gd              the port's scripts (menu, cursor, renderer workarounds)
 
-usage: make_switch_pck.py "<...>/Buckshot Roulette.exe" out/buckshot_roulette.pck
+usage: make_switch_pck.py "<...>/Buckshot Roulette.exe" out/buckshot_roulette.pck [--icon-nro <buckshot_roulette.nro>]
+         --icon-nro: also put the game's own icon on that NRO (the release NRO has the default homebrew icon)
+       make_switch_pck.py --manifest <dir> [version]   writes <dir>/manifest.json and <dir>/files/ for the website's
+                                             in-browser builder (site/app.js), from the same lists as here
 """
 import glob, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # pcklib.py sits next to this script (also when run with python -I)
 from pcklib import read_pck, write_pck  # noqa: E402
+import nro_icon  # noqa: E402
 # repo layout: tools/ next to patch/; release layout: patch/ next to this script
 PATCH = next(p for p in (os.path.join(HERE, "patch"), os.path.join(HERE, "..", "patch")) if os.path.isdir(p))
 STUB = os.path.join(PATCH, "steam_stub", "SteamStub.gd")
@@ -68,24 +72,73 @@ SCRIPT_EDITS = {
 }
 
 
-def main():
-    if len(sys.argv) != 3:
-        sys.exit(__doc__)
-    src, dst = sys.argv[1], sys.argv[2]
-    os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
+CHECK = "res://scripts/MenuManager.gd"
+EDITED_SCRIPTS = ("res://scripts/", "res://multiplayer/")  # every .gd under these gets SCENE_CHANGE -> SCENE_CHANGE_NX
+
+
+def port_files():
+    """{res:// path: bytes} of everything the port adds to the pack."""
     extra = {"res://nx/SteamStub.gd": open(STUB, "rb").read(),
              "res://nx/SteamNet.gd": open(os.path.join(os.path.dirname(STUB), "SteamNet.gd"), "rb").read()}
     for p in sorted(glob.glob(os.path.join(PATCH, "nx", "*.gd"))):
         extra["res://nx/" + os.path.basename(p)] = open(p, "rb").read()
     extra["res://override.cfg"] = OVERRIDE
+    return extra
+
+
+def write_manifest(out_dir, port_version=""):
+    """The same lists for the website's builder: the port's files, the script edits and the game icon's path."""
+    import json
+    files_dir = os.path.join(out_dir, "files")
+    os.makedirs(files_dir, exist_ok=True)
+    extra = {}
+    for path, data in port_files().items():
+        name = path[len("res://"):].replace("/", "__")
+        with open(os.path.join(files_dir, name), "wb") as f:
+            f.write(data)
+        extra[path] = "files/" + name
+    with open(os.path.join(out_dir, "manifest.json"), "w") as f:
+        json.dump({
+            "check": CHECK,
+            "extra": extra,
+            "edits": {path: [[a.decode(), b.decode()] for a, b in pairs] for path, pairs in SCRIPT_EDITS.items()},
+            "edit_all": {"prefixes": list(EDITED_SCRIPTS), "suffix": ".gd",
+                         "pairs": [[SCENE_CHANGE.decode(), SCENE_CHANGE_NX.decode()]]},
+            "icon": nro_icon.ICON_PATH,
+            "port_version": port_version,
+        }, f, indent=1)
+    print("wrote %s (%d files)" % (os.path.join(out_dir, "manifest.json"), len(extra)))
+
+
+def main():
+    args = sys.argv[1:]
+    if len(args) in (2, 3) and args[0] == "--manifest":
+        write_manifest(args[1], args[2] if len(args) == 3 else "")
+        return
+    icon_nro = None
+    if "--icon-nro" in args:
+        i = args.index("--icon-nro")
+        if i + 1 >= len(args):
+            sys.exit(__doc__)
+        icon_nro = args[i + 1]
+        del args[i:i + 2]
+    if len(args) != 2:
+        sys.exit(__doc__)
+    src, dst = args
+    os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
+    extra = port_files()
+    icon_png = None
 
     with open(src, "rb") as f:
         version, entries = read_pck(f)
-        if not any(e.path == "res://scripts/MenuManager.gd" for e in entries):
+        if not any(e.path == CHECK for e in entries):
             sys.exit("this does not look like Buckshot Roulette's game data")
         print("read %d files from %s" % (len(entries), src))
         for e in entries:
-            if not e.path.endswith(".gd") or not e.path.startswith(("res://scripts/", "res://multiplayer/")):
+            if e.path == nro_icon.ICON_PATH:
+                f.seek(e.offset)
+                icon_png = f.read(e.size)
+            if not e.path.endswith(".gd") or not e.path.startswith(EDITED_SCRIPTS):
                 continue
             f.seek(e.offset)
             code = f.read(e.size)
@@ -102,6 +155,12 @@ def main():
         items += list(extra.items())
         count = write_pck(dst, version[1:], items)
     print("wrote %s (%d files)" % (dst, count))
+    if icon_nro:
+        if icon_png is None:
+            print("note: the game's icon was not found; the NRO keeps its icon")
+        else:
+            nro_icon.set_icon(icon_nro, nro_icon.icon_jpeg(icon_png))
+            print("put the game's icon on %s" % icon_nro)
 
 
 if __name__ == "__main__":

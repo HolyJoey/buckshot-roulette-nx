@@ -16,7 +16,7 @@ mkdir -p "$STAGE/switch/buckshot_roulette" "$STAGE/pc/patch/nx" "$STAGE/pc/patch
 cp "$NRO" "$STAGE/switch/buckshot_roulette/"
 cp "$ROOT/release_assets/build_pack.bat" "$ROOT/release_assets/build_pack.sh" "$STAGE/"
 chmod +x "$STAGE/build_pack.sh"
-cp "$ROOT/tools/make_switch_pck.py" "$ROOT/tools/pcklib.py" "$STAGE/pc/"
+cp "$ROOT/tools/make_switch_pck.py" "$ROOT/tools/pcklib.py" "$ROOT/tools/nro_icon.py" "$STAGE/pc/"
 cp "$ROOT"/patch/nx/*.gd "$STAGE/pc/patch/nx/"
 cp "$ROOT"/patch/steam_stub/*.gd "$STAGE/pc/patch/steam_stub/"
 cp "$ROOT/README.md" "$STAGE/"
