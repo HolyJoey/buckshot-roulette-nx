@@ -182,7 +182,8 @@ func leaveLobby(_id = 0) -> void:
 # Lobby search: the lobbies announced on the local network (LAN). Online lobbies are joined with their code.
 func requestLobbyList() -> void:
 	net.open()
-	await get_tree().create_timer(1.5, true, false, true).timeout # announcements come every second
+	net.discover()
+	await get_tree().create_timer(1.5, true, false, true).timeout # announcements come every second; asked hosts answer at once
 	lobby_match_list.emit(net.lan_codes())
 func addRequestLobbyListDistanceFilter(_f = 0) -> void: pass
 func addRequestLobbyListResultCountFilter(_c = 0) -> void: pass

@@ -25,7 +25,7 @@ const BEACON_MS := 1000
 const LAN_FRESH_MS := 4000 # an announced lobby counts as present this long after its last announcement
 const STUN_SERVERS := [["stun.l.google.com", 19302], ["stun1.l.google.com", 19302], ["stun.cloudflare.com", 3478]]
 
-enum { T_HELLO = 1, T_WELCOME, T_MEMBERS, T_DATA, T_ACK, T_LEAVE, T_PUNCH, T_PING, T_LOBBYDATA, T_BEACON }
+enum { T_HELLO = 1, T_WELCOME, T_MEMBERS, T_DATA, T_ACK, T_LEAVE, T_PUNCH, T_PING, T_LOBBYDATA, T_BEACON, T_DISCOVER }
 
 const PIECE := 1100 # payload bytes per datagram (below a typical 1280-1500 path MTU with the header)
 const RESEND_MS := 200
@@ -40,6 +40,9 @@ var lan := PacketPeerUDP.new() # listens for lobby announcements
 var lan_bound := false
 var lan_lobbies := {} # code -> {ip, port, seen, members, limit}
 var last_beacon_ms := 0
+var discover_until_ms := 0 # searching for lobbies: ask the network who hosts (see discover())
+var last_discover_ms := 0
+var beacon_error_logged := false
 var my_id := 0
 var my_name := "Player"
 var public_ip := ""
@@ -162,6 +165,19 @@ func _broadcast_addresses() -> Array:
 				if not d in bcast_cache:
 					bcast_cache.append(d)
 	return bcast_cache
+
+func _beacon() -> PackedByteArray:
+	var b := _header(T_BEACON)
+	b.append_array(var_to_bytes({"code": lobby_code, "port": udp.get_local_port(), "members": members.size(),
+			"limit": int(lobby_data.get("player_limit", "4"))}))
+	return b
+
+# A lobby search: for the next few seconds ask the local network who hosts. Hosts answer straight to the asker, so a
+# host whose own announcements never get out still shows up (a Switch: homebrew there cannot send broadcasts, it seems,
+# while it hears them fine).
+func discover(ms: int = 4000) -> void:
+	discover_until_ms = Time.get_ticks_msec() + ms
+	last_discover_ms = 0
 
 # Lobbies announced on the local network recently: [code].
 func lan_codes() -> Array:
@@ -432,22 +448,29 @@ func poll() -> void:
 	while lan_bound and lan.get_available_packet_count() > 0:
 		var pkt := lan.get_packet()
 		var ip := lan.get_packet_ip()
-		if pkt.size() < 14 or pkt.decode_u32(0) != MAGIC or pkt[4] != VERSION or pkt[5] != T_BEACON:
+		if pkt.size() < 14 or pkt.decode_u32(0) != MAGIC or pkt[4] != VERSION:
 			continue
-		var info = bytes_to_var(pkt.slice(14))
-		if info is Dictionary and info.has("code") and pkt.decode_s64(6) != my_id:
-			lan_lobbies[int(info.code)] = {"ip": ip, "port": int(info.port), "seen": now,
-					"members": int(info.get("members", 1)), "limit": int(info.get("limit", 4))}
+		if pkt[5] == T_DISCOVER:
+			_answer_discover(pkt.decode_s64(6), lan.get_packet_port(), ip)
+		elif pkt[5] == T_BEACON:
+			_on_beacon(pkt.decode_s64(6), pkt.slice(14), ip)
 	if is_host and lobby_code != 0 and now - last_beacon_ms >= BEACON_MS:
 		last_beacon_ms = now
-		var b := _header(T_BEACON)
-		b.append_array(var_to_bytes({"code": lobby_code, "port": udp.get_local_port(), "members": members.size(),
-				"limit": int(lobby_data.get("player_limit", "4"))}))
+		var b := _beacon()
 		# the limited broadcast, and each local network's own broadcast address (some networks and network stacks drop
 		# 255.255.255.255; /24 assumed, the usual home, hotspot and Switch network)
 		for dest in _broadcast_addresses():
 			udp.set_dest_address(dest, LAN_PORT)
-			udp.put_packet(b)
+			var err := udp.put_packet(b)
+			if err != OK and not beacon_error_logged:
+				beacon_error_logged = true
+				print("[nx mp] lobby announcement to %s failed (error %d); searching players still find us by asking" % [dest, err])
+	if not is_host and now < discover_until_ms and now - last_discover_ms >= 1000:
+		last_discover_ms = now
+		var q := _header(T_DISCOVER)
+		for dest in _broadcast_addresses():
+			udp.set_dest_address(dest, LAN_PORT)
+			udp.put_packet(q)
 	_stun_poll()
 	if not stun_done and stun_tries < 3 and now - stun_sent_ms > 3000 and stun_lookups.is_empty():
 		_stun()
@@ -483,10 +506,27 @@ func poll() -> void:
 		if now - p.heard > TIMEOUT_MS:
 			_drop(id)
 
+# A host's lobby announcement (broadcast, or its answer to our search).
+func _on_beacon(sender: int, body: PackedByteArray, ip: String) -> void:
+	var info = bytes_to_var(body)
+	if info is Dictionary and info.has("code") and sender != my_id:
+		lan_lobbies[int(info.code)] = {"ip": ip, "port": int(info.port), "seen": Time.get_ticks_msec(),
+				"members": int(info.get("members", 1)), "limit": int(info.get("limit", 4))}
+
+# Someone searches for lobbies: answer it directly, to the socket it asked from.
+func _answer_discover(sender: int, port: int, ip: String) -> void:
+	if is_host and lobby_code != 0 and sender != my_id:
+		udp.set_dest_address(ip, port)
+		udp.put_packet(_beacon())
+
 func _on_packet(type: int, sender: int, body: PackedByteArray, ip: String, port: int) -> void:
 	if sender == my_id:
 		return
 	match type:
+		T_BEACON:
+			_on_beacon(sender, body, ip)
+		T_DISCOVER:
+			_answer_discover(sender, port, ip)
 		T_PUNCH:
 			pass # opens our router for the sender; nothing else to do
 		T_PING:
