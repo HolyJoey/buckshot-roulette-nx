@@ -559,7 +559,8 @@ func _splatter_test():
 	print("[nx splat] saved splat_before.png and splat_flow_*.png")
 
 # Test aid: the shotgun's muzzle smoke (82 lit, transparent quads ~14 m wide, 10 s life) and what it costs the GPU.
-# Fires it and measures the next 3 s, for a few ways of drawing it; results in the log and on the info line.
+# Fires it and measures the next 3 s: none, as is, lit by only the 2 or 1 strongest lamps; results in the log and on
+# the info line.
 func _smoke_test():
 	var smoke: GPUParticles3D = null
 	for n in get_tree().root.find_children("particle_smoke muzzle", "GPUParticles3D", true, false):
@@ -579,9 +580,12 @@ func _smoke_test():
 	_set_scale(rscale)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	var results := []
-	for variant in ["none", "as is", "unshaded", "half amount", "as is again"]:
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED if variant == "unshaded" else shading
-		smoke.amount = amount / 2 if variant == "half amount" else amount
+	for variant in ["none", "as is", "2 lamps", "1 lamp", "as is again"]:
+		mat.shading_mode = shading
+		smoke.amount = amount
+		var undo := []
+		if variant == "2 lamps" or variant == "1 lamp":
+			undo = _limit_lights(smoke, 2 if variant == "2 lamps" else 1)
 		for f in 20:
 			await get_tree().process_frame
 		if variant != "none":
@@ -601,6 +605,7 @@ func _smoke_test():
 		results.append("%s %.1f ms (worst %d)" % [variant, avg, worst / 1000])
 		print("[nx smoke] %-12s avg %.1f ms (%.1f fps), worst %d ms" % [variant, avg, 1000.0 / avg, worst / 1000])
 		smoke.emitting = false
+		_undo_limit_lights(smoke, undo)
 		for f in 4:
 			await get_tree().process_frame
 	DisplayServer.window_set_vsync_mode(saved_vsync)
@@ -610,6 +615,41 @@ func _smoke_test():
 	smoke.restart()
 	smoke.emitting = false
 	lbl_info.text = "Smoke: " + ", ".join(results)
+
+# Lights only the given object with its n strongest lamps (by brightness at its position): the object moves to render
+# layer 20 alone, which the other lamps leave out of their cull mask. Returns what to undo.
+const SMOKE_LAYER := 1 << 19
+func _limit_lights(g: GeometryInstance3D, n: int) -> Array:
+	var pos := g.global_position
+	var lamps := []
+	for l in get_tree().root.find_children("*", "Light3D", true, false):
+		if l is DirectionalLight3D or !l.is_visible_in_tree() or l.light_energy <= 0.001:
+			continue
+		var r: float = l.omni_range if l is OmniLight3D else l.spot_range
+		var d: float = l.global_position.distance_to(pos)
+		if d >= r:
+			continue
+		lamps.append([l.light_energy * pow(1.0 - d / r, 2.0), l])
+	lamps.sort_custom(func(a, b): return a[0] > b[0])
+	var undo := [g.layers]
+	g.layers = SMOKE_LAYER
+	var names := []
+	for i in lamps.size():
+		var l: Light3D = lamps[i][1]
+		if i < n:
+			names.append("%s %.2f" % [l.name, lamps[i][0]])
+			continue
+		undo.append([l, l.light_cull_mask])
+		l.light_cull_mask = l.light_cull_mask & ~SMOKE_LAYER
+	print("[nx smoke] %d lamps reach the smoke; kept: %s" % [lamps.size(), ", ".join(names)])
+	return undo
+
+func _undo_limit_lights(g: GeometryInstance3D, undo: Array):
+	if undo.is_empty():
+		return
+	g.layers = undo[0]
+	for i in range(1, undo.size()):
+		undo[i][0].light_cull_mask = undo[i][1]
 
 func _run_bench():
 	if bench != null or !ResourceLoader.exists("res://nx/NxBench.gd"):
