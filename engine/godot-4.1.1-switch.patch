@@ -9455,10 +9455,10 @@ index 0000000..4f38124
 +#endif
 diff --git a/platform/switch/nx_saltynx.cpp b/platform/switch/nx_saltynx.cpp
 new file mode 100644
-index 0000000..9b8b4d0
+index 0000000..ae31463
 --- /dev/null
 +++ b/platform/switch/nx_saltynx.cpp
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,307 @@
 +/**************************************************************************/
 +/*  nx_saltynx.cpp                                                        */
 +/**************************************************************************/
@@ -9547,6 +9547,26 @@ index 0000000..9b8b4d0
 +
 +} // namespace
 +
++// Opens "sm:" again after it was closed for SaltyNX (see nx_saltynx_init). The slot comes back only once SaltyNX has
++// closed its end of our session too, a moment after ours: retry for up to ~2 s.
++static Result sm_reopen(int times, int *tries_out) {
++	Result rc = 0;
++	int tries = 0;
++	for (int i = 0; i < times; i++) {
++		do {
++			rc = smInitialize();
++			if (R_SUCCEEDED(rc)) {
++				break;
++			}
++			svcSleepThread(1000 * 1000);
++		} while (++tries < 2000);
++	}
++	if (tries_out) {
++		*tries_out = tries;
++	}
++	return rc;
++}
++
 +// Runs first thing in userAppInit: SaltyNX's port connection counts against this process's session limit, which the
 +// sockets, audio and graphics services use up later (0x10801, LimitReached). The session is closed again right away;
 +// only the shared memory mapping stays. The log is not open yet, so the outcome is kept for nx_saltynx_report().
@@ -9560,9 +9580,25 @@ index 0000000..9b8b4d0
 +	if (find_injected_block()) {
 +		return; // SaltyNX injected NX-FPS here (forwarder titles): its block is already in our memory, no IPC needed
 +	}
++	// A process may open only one connection to a named port itself (its session resource limit is 1), and libnx's
++	// connection to the service manager ("sm:") holds it for the whole run. SaltyNX gets into games before their own
++	// code runs, so its port is reached before "sm:"; this port only starts afterwards. So: close the "sm:" connection
++	// for a moment (services already opened keep working), talk to SaltyNX, and open "sm:" again. Only here, in
++	// userAppInit, while nothing else runs.
 +	Handle port = INVALID_HANDLE;
 +	Result prc = svcConnectToNamedPort(&port, "SaltySD");
++	int sm_closed = 0;
++	while (prc == 0x10801 && sm_closed < 4) { // LimitReached: release "sm:" (reference counted: once per user)
++		smExit();
++		sm_closed++;
++		prc = svcConnectToNamedPort(&port, "SaltySD");
++	}
++	for (int i = 0; i < 200 && prc == 0xe01; i++) { // OutOfSessions: someone else (Status Monitor) is talking to it
++		svcSleepThread(1000 * 1000);
++		prc = svcConnectToNamedPort(&port, "SaltySD");
++	}
 +	if (R_FAILED(prc)) {
++		sm_reopen(sm_closed, nullptr);
 +		// 0x10801 (LimitReached) is this process's session limit, not SaltyNX: log how full it is and which title
 +		// the port runs under (SaltyNX injects its own code into the title it starts).
 +		Handle rl = INVALID_HANDLE;
@@ -9576,8 +9612,8 @@ index 0000000..9b8b4d0
 +			svcGetResourceLimitLimitValue(&lim, rl, LimitableResource_Sessions);
 +			svcCloseHandle(rl);
 +		}
-+		snprintf(status, sizeof(status), "no SaltyNX connection (0x%x; sessions %lld of %lld; title %016llx)", prc,
-+				(long long)cur, (long long)lim, (unsigned long long)pid_title);
++		snprintf(status, sizeof(status), "no SaltyNX connection (0x%x; sessions %lld of %lld; sm closed %d times; title %016llx)", prc,
++				(long long)cur, (long long)lim, sm_closed, (unsigned long long)pid_title);
 +		return; // no SaltyNX
 +	}
 +	Service s;
@@ -9597,6 +9633,11 @@ index 0000000..9b8b4d0
 +	}
 +	serviceDispatch(&s, CMD_END_SESSION, .in_send_pid = true);
 +	serviceClose(&s);
++	int sm_tries = 0;
++	const Result smrc = sm_reopen(sm_closed, &sm_tries);
++	if (R_FAILED(smrc)) {
++		fatalThrow(smrc); // without "sm:" no service can be opened: better a clear error than a black screen
++	}
 +
 +	if (R_FAILED(rc) || shm == INVALID_HANDLE) {
 +		snprintf(status, sizeof(status), "no shared memory handle (0x%x)", rc);
@@ -9621,7 +9662,7 @@ index 0000000..9b8b4d0
 +		block->magic = MAGIC;
 +	}
 +	block->api = 2; // NX-FPS: 1 NVN, 2 EGL, 3 Vulkan; this game presents through the port's EGL layer
-+	snprintf(status, sizeof(status), "publishing FPS in the block at offset %ld", (long)((uint8_t *)block - base));
++	snprintf(status, sizeof(status), "publishing FPS in the block at offset %ld (sm closed %d times, reopened after %d retries)", (long)((uint8_t *)block - base), sm_closed, sm_tries);
 +}
 +
 +// Fallback without any IPC: when SaltyNX injected its code into this process (a forwarder title starts the port, and
@@ -9661,12 +9702,6 @@ index 0000000..9b8b4d0
 +			return;
 +		}
 +	}
-+	if (!block && strncmp(status, "no SaltyNX connection", 21) == 0) {
-+		// SaltyNX's port takes one session at a time: if Status Monitor held it at start-up, try once more.
-+		printf("[nx saltynx] at start: %s, trying again\n", status);
-+		tried = false;
-+		nx_saltynx_init();
-+	}
 +	printf("[nx saltynx] %s\n", status);
 +}
 +
@@ -9679,11 +9714,7 @@ index 0000000..9b8b4d0
 +		if (retries < 30 && ++retry_frames >= 120 && strncmp(status, "no SaltyNX connection", 21) == 0) {
 +			retry_frames = 0;
 +			retries++;
-+			tried = false;
-+			nx_saltynx_init();
-+			if (!block) {
-+				find_injected_block(); // NX-FPS may have set its block up after our start
-+			}
++			find_injected_block(); // NX-FPS may have set its block up after our start
 +			if (block) {
 +				printf("[nx saltynx] connected on retry %u: %s\n", retries, status);
 +			} else if (retries == 30) {
@@ -9716,7 +9747,24 @@ index 0000000..9b8b4d0
 +	}
 +	block->magic = MAGIC; // SaltyNX clears the page (but its first word) when it sees a new application start
 +	block->frame_number = ++frame_number;
-+	block->plugin_active = true; // Status Monitor clears it to check that the game is still running
++	// Status Monitor clears pluginActive to check that the game is still running: count how often it does (diagnostics).
++	static uint32_t sm_checks = 0, last_logged_checks = UINT32_MAX;
++	if (!block->plugin_active) {
++		sm_checks++;
++	}
++	block->plugin_active = true;
++	if (frame_number % 600 == 0 && sm_checks != last_logged_checks) {
++		last_logged_checks = sm_checks;
++		uint8_t *page = reinterpret_cast<uint8_t *>(block) - ((uintptr_t)block & (SHMEM_SIZE - 1));
++		int magics = 0;
++		for (size_t off = 0; off + 4 <= SHMEM_SIZE; off += 4) {
++			if (*reinterpret_cast<uint32_t *>(page + off) == MAGIC) {
++				magics++;
++			}
++		}
++		printf("[nx saltynx] Status Monitor checked the block %u times so far; blocks with the magic in the page: %d; fps %u avg %.1f\n",
++				sm_checks, magics, block->fps, block->fps_avg);
++	}
 +}
 diff --git a/platform/switch/nx_saltynx.h b/platform/switch/nx_saltynx.h
 new file mode 100644
