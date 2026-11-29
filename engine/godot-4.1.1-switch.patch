@@ -6124,7 +6124,7 @@ index 0000000..72433e8
 +} // extern "C"
 diff --git a/platform/switch/dkgl/dkgl_programs.cpp b/platform/switch/dkgl/dkgl_programs.cpp
 new file mode 100644
-index 0000000..c26e6ff
+index 0000000..01b53b6
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_programs.cpp
 @@ -0,0 +1,718 @@
@@ -6159,9 +6159,9 @@ index 0000000..c26e6ff
 +		const int opt = o ? atoi(o) : 3;
 +		// dual issue: bit 0 pairs instructions when emitting, bit 1 moves instructions to make pairs, bit 2 leaves out
 +		// operand reuse flags inside a pair (the colour bug)
-+		const int dual = d ? (atoi(d) & 7) : 0;
++		const int dual = d ? (atoi(d) & 0x1ff) : 0; // bits 3-8: only these classes second in a pair (uam test aid)
 +		uamlib::set_options(opt, dual);
-+		word = 0x80000000u | (uint32_t(opt) << 3) | uint32_t(dual);
++		word = 0x80000000u | (uint32_t(opt) << 9) | uint32_t(dual);
 +		log("uam options: optimization level %d, dual issue %d (pairing %s, reordering %s, reuse fix %s)", opt, dual,
 +				(dual & 1) ? "on" : "off", (dual & 2) ? "on" : "off", (dual & 4) ? "on" : "off");
 +	}
@@ -6174,7 +6174,7 @@ index 0000000..c26e6ff
 +	static char buf[96];
 +	if (!buf[0]) {
 +		const uint32_t w = uam_options_word();
-+		snprintf(buf, sizeof(buf), "OpenGL ES 3.0 dkgl b%u uam-o%u-d%u", BINARY_VERSION, (w >> 3) & 3, w & 7);
++		snprintf(buf, sizeof(buf), "OpenGL ES 3.0 dkgl b%u uam-o%u-d%u", BINARY_VERSION, (w >> 9) & 3, w & 0x1ff);
 +	}
 +	return buf;
 +}

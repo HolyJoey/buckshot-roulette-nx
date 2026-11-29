@@ -54,10 +54,10 @@ index f12f68f..7af3fe4 100644
     Instruction *i, *next, *check;
  
 diff --git a/mesa-imported/codegen/nv50_ir_target_gm107.cpp b/mesa-imported/codegen/nv50_ir_target_gm107.cpp
-index 50d0e80..144e28a 100644
+index 50d0e80..c1a2eea 100644
 --- a/mesa-imported/codegen/nv50_ir_target_gm107.cpp
 +++ b/mesa-imported/codegen/nv50_ir_target_gm107.cpp
-@@ -288,9 +288,17 @@ getDualIssueClass(const Instruction *insn)
+@@ -288,15 +288,28 @@ getDualIssueClass(const Instruction *insn)
     }
  }
  
@@ -75,6 +75,17 @@ index 50d0e80..144e28a 100644
     if (!a->canCommuteDefDef(b) || !a->canCommuteDefSrc(b))
        return false;
  
+    DualIssueClass ac = getDualIssueClass(a);
+    DualIssueClass bc = getDualIssueClass(b);
+ 
++   // uam test aid: bits 3-8 of uam_dual_issue, when any is set, allow only these classes as the second instruction
++   // (bit 3 + DualIssueClass: 3 unclassified, 5 flow, 6 shared/attribute memory, 7 global memory/texture, 8 SFU)
++   if ((uam_dual_issue & 0x1f8) && !(uam_dual_issue & (8 << bc)))
++      return false;
++
+    // Dual issue is allowed if the first instruction is ALU, and the second is not
+    return ac == ALU && bc != ALU;
+ }
 diff --git a/meson.build b/meson.build
 index 1486cbc..8d4afe0 100644
 --- a/meson.build
@@ -263,7 +274,7 @@ index ea60677..a4180e5 100644
 +uam_lib_files = files('uam_lib.cpp')
 diff --git a/source/uam_lib.cpp b/source/uam_lib.cpp
 new file mode 100644
-index 0000000..fb2eff3
+index 0000000..9099020
 --- /dev/null
 +++ b/source/uam_lib.cpp
 @@ -0,0 +1,40 @@
@@ -277,7 +288,7 @@ index 0000000..fb2eff3
 +
 +void set_options(int opt_level, int dual_issue) {
 +	g_opt_level = opt_level < 0 ? 0 : (opt_level > 3 ? 3 : opt_level);
-+	uam_dual_issue = dual_issue & 7; // bit 0: pair when emitting, bit 1: reorder to make pairs, bit 2: no reuse in pairs
++	uam_dual_issue = dual_issue & 0x1ff; // bit 0: pair when emitting, bit 1: reorder to make pairs, bit 2: no reuse in pairs
 +}
 +
 +std::vector<uint8_t> compile(Stage stage, const char *glsl) {
