@@ -684,8 +684,11 @@ func _undo_limit_lights(g: GeometryInstance3D, undo: Array):
 
 # Test aid: what costs GPU/CPU time at the current spot. Frame time with everything, then with one thing left out at a
 # time: all 2D, all 3D, sharpening, each lamp in view (hidden), each listed in the log with the time it saves.
+var spot_run := 0
 func _spot_test():
 	_toggle_menu()
+	spot_run += 1
+	var shot_dir := "sdmc:/switch/buckshot_roulette" if DirAccess.dir_exists_absolute("sdmc:/switch/buckshot_roulette") else OS.get_user_data_dir()
 	var saved_vsync := DisplayServer.window_get_vsync_mode()
 	var saved_dynamic := dynamic
 	dynamic = false
@@ -719,6 +722,9 @@ func _spot_test():
 			await get_tree().process_frame
 			frames += 1
 		var ms := (Time.get_ticks_usec() - t0) / 1000.0 / frames
+		# the picture without it, next to its cost (after measuring: saving the file takes a moment)
+		var shot := "spot_%d_%s.png" % [spot_run, String(t[0]).replace(" ", "_").replace("/", "_")]
+		get_viewport().get_texture().get_image().save_png(shot_dir.path_join(shot))
 		if t[2].is_valid():
 			t[2].call()
 		if t[0] == "everything":
@@ -731,6 +737,7 @@ func _spot_test():
 		print("[nx spot]   " + l[1])
 	DisplayServer.window_set_vsync_mode(saved_vsync)
 	dynamic = saved_dynamic
+	print("[nx spot] screenshots: spot_%d_*.png" % spot_run)
 	lbl_info.text = "Spot test done: %.1f ms here; biggest: %s" % [base, lines[0][1].strip_edges() if lines.size() > 0 else "-"]
 
 func _run_bench():
