@@ -6124,7 +6124,7 @@ index 0000000..72433e8
 +} // extern "C"
 diff --git a/platform/switch/dkgl/dkgl_programs.cpp b/platform/switch/dkgl/dkgl_programs.cpp
 new file mode 100644
-index 0000000..01b53b6
+index 0000000..1e1bc91
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_programs.cpp
 @@ -0,0 +1,718 @@
@@ -6148,22 +6148,22 @@ index 0000000..01b53b6
 +static constexpr uint32_t BINARY_VERSION = 5; // 2: vertex inputs stored (1 lost them); 3: feedback programs keep their vertex GLSL; 4: uam options stored; 5: pow fix
 +
 +// ---------------------------------------------------------------- compiler options
-+// DKGL_UAM_OPT (0-3, default 3) and DKGL_UAM_DUAL (0-7, default 0: bit 0 pairing, bit 1 reordering, bit 2 reuse fix) set uam's optimization level and Maxwell dual issue
-+// (nx_env.txt on the SD card). Program binaries remember them: a binary made with other options is compiled again.
-+// Dual issue is off by default: uam's dual-issue scheduling corrupted a colour channel in Godot's lit scene shaders
-+// (blue or green lost depending on the variant; verified against PC captures, 2026-11-25).
++// DKGL_UAM_OPT (0-3, default 3) and DKGL_UAM_DUAL (0-3, default 3) set uam's optimization level and Maxwell dual issue
++// (nx_env.txt on the SD card): bit 0 pairs instructions, bit 1 moves instructions to make pairs. Program binaries
++// remember them: a binary made with other options is compiled again.
++// Dual issue corrupted a colour channel in Godot's lit scene shaders until uam stopped pairing texture/memory
++// instructions (engine/uam-switch.patch, 2026-11-29: verified against the dual-issue-off screenshots; corridor
++// 32.8 -> 34.1 fps).
 +static uint32_t uam_options_word() {
 +	static uint32_t word = 0;
 +	if (!word) {
 +		const char *o = getenv("DKGL_UAM_OPT"), *d = getenv("DKGL_UAM_DUAL");
 +		const int opt = o ? atoi(o) : 3;
-+		// dual issue: bit 0 pairs instructions when emitting, bit 1 moves instructions to make pairs, bit 2 leaves out
-+		// operand reuse flags inside a pair (the colour bug)
-+		const int dual = d ? (atoi(d) & 0x1ff) : 0; // bits 3-8: only these classes second in a pair (uam test aid)
++		const int dual = d ? (atoi(d) & 3) : 3;
 +		uamlib::set_options(opt, dual);
-+		word = 0x80000000u | (uint32_t(opt) << 9) | uint32_t(dual);
-+		log("uam options: optimization level %d, dual issue %d (pairing %s, reordering %s, reuse fix %s)", opt, dual,
-+				(dual & 1) ? "on" : "off", (dual & 2) ? "on" : "off", (dual & 4) ? "on" : "off");
++		word = 0x80000000u | (uint32_t(opt) << 2) | uint32_t(dual);
++		log("uam options: optimization level %d, dual issue %d (pairing %s, reordering %s)", opt, dual, (dual & 1) ? "on" : "off",
++				(dual & 2) ? "on" : "off");
 +	}
 +	return word;
 +}
@@ -6174,7 +6174,7 @@ index 0000000..01b53b6
 +	static char buf[96];
 +	if (!buf[0]) {
 +		const uint32_t w = uam_options_word();
-+		snprintf(buf, sizeof(buf), "OpenGL ES 3.0 dkgl b%u uam-o%u-d%u", BINARY_VERSION, (w >> 9) & 3, w & 0x1ff);
++		snprintf(buf, sizeof(buf), "OpenGL ES 3.0 dkgl b%u uam-o%u-d%u", BINARY_VERSION, (w >> 2) & 3, w & 3);
 +	}
 +	return buf;
 +}
