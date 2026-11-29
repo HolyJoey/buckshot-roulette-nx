@@ -517,6 +517,7 @@ func _build_dev_tab():
 	_button(dv, "Run performance test here (about 1 minute)", _run_bench)
 	_button(dv, "Blood splatter test (saves 2 screenshots)", _splatter_test)
 	_button(dv, "Shot smoke test at the table (about 20 s)", _smoke_test)
+	_button(dv, "Spot test: what costs time here (about 30 s)", _spot_test)
 	_button(dv, "Prepare shaders again on next start", func():
 		warmup_key = ""
 		lbl_info.text = "Shaders will be prepared on the next start." if _save() == OK else "Could not save.")
@@ -680,6 +681,57 @@ func _undo_limit_lights(g: GeometryInstance3D, undo: Array):
 	g.layers = undo[0]
 	for i in range(1, undo.size()):
 		undo[i][0].light_cull_mask = undo[i][1]
+
+# Test aid: what costs GPU/CPU time at the current spot. Frame time with everything, then with one thing left out at a
+# time: all 2D, all 3D, sharpening, each lamp in view (hidden), each listed in the log with the time it saves.
+func _spot_test():
+	_toggle_menu()
+	var saved_vsync := DisplayServer.window_get_vsync_mode()
+	var saved_dynamic := dynamic
+	dynamic = false
+	_set_scale(rscale)
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d()
+	var tests := [["everything", Callable(), Callable()]]
+	tests.append(["no 2D", func(): vp.canvas_cull_mask = 0, func(): vp.canvas_cull_mask = 0xffffffff])
+	tests.append(["no 3D", func(): get_tree().root.disable_3d = true, func(): get_tree().root.disable_3d = false])
+	var sharp_saved = ProjectSettings.get_setting("nx/sharpness", 0.0)
+	tests.append(["no sharpening", func(): ProjectSettings.set_setting("nx/sharpness", 0.0), func(): ProjectSettings.set_setting("nx/sharpness", sharp_saved)])
+	for l in get_tree().root.find_children("*", "Light3D", true, false):
+		if !l.is_visible_in_tree() or l.light_energy <= 0.001 or l is DirectionalLight3D:
+			continue
+		var r: float = l.omni_range if l is OmniLight3D else l.spot_range
+		if cam and l.global_position.distance_to(cam.global_position) > r + 30.0:
+			continue
+		var lamp: Light3D = l
+		tests.append(["lamp " + String(l.name), func(): lamp.visible = false, func(): lamp.visible = true])
+	var base := 0.0
+	var lines := []
+	for t in tests:
+		if t[1].is_valid():
+			t[1].call()
+		for f in 15:
+			await get_tree().process_frame
+		var t0 := Time.get_ticks_usec()
+		var frames := 0
+		while Time.get_ticks_usec() - t0 < 1200000:
+			await get_tree().process_frame
+			frames += 1
+		var ms := (Time.get_ticks_usec() - t0) / 1000.0 / frames
+		if t[2].is_valid():
+			t[2].call()
+		if t[0] == "everything":
+			base = ms
+		lines.append([base - ms, "%-40s %5.1f ms (saves %4.1f ms)" % [t[0], ms, base - ms]])
+	lines.sort_custom(func(a, b): return a[0] > b[0])
+	print("[nx spot] at %s, looking %s, everything %.1f ms (%.1f fps):" % [str(cam.global_position.snapped(Vector3(0.1, 0.1, 0.1))) if cam else "?",
+			str(cam.global_rotation_degrees.snapped(Vector3(1, 1, 1))) if cam else "?", base, 1000.0 / base])
+	for l in lines:
+		print("[nx spot]   " + l[1])
+	DisplayServer.window_set_vsync_mode(saved_vsync)
+	dynamic = saved_dynamic
+	lbl_info.text = "Spot test done: %.1f ms here; biggest: %s" % [base, lines[0][1].strip_edges() if lines.size() > 0 else "-"]
 
 func _run_bench():
 	if bench != null or !ResourceLoader.exists("res://nx/NxBench.gd"):
