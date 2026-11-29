@@ -85,11 +85,35 @@ L / R switch tabs, D-pad moves, A selects.
   - set the next shell, or make every shell live
   - game speed, double damage, handcuff the dealer
 
+## Multiplayer
+
+`nx/SteamNet.gd` (the same file in the Switch pack and in the PC crossplay mod) carries the game's lobby and P2P
+calls over UDP:
+- Ports: UDP 41950 for the game (41951/41952 or any free port if taken), UDP 41949 for lobby announcements on the
+  local network.
+- A lobby code is the host's public address (from STUN) packed into 18 digits. The host asks its router to forward
+  the port (UPnP); "let a player in" sends to the joining player's address so both routers open (hole punching).
+- LAN: the host announces its lobby every second by broadcast; SEARCH FOR LOBBIES also asks "who hosts?" and hosts
+  answer straight to the asking player, for networks that drop broadcasts to the announcement port.
+- Messages are reliable and ordered (resent every 200 ms), split into pieces of 1100 bytes; the host relays between
+  players. A player silent for 90 s counts as gone (a Switch loading a scene does not answer for a while).
+- PC mod: `mods/pc_crossplay/nx_crossplay/NxCrossplay.gd` rewrites `Steam.` to `NxSteam.` in the game's multiplayer
+  scripts at start-up (only in CROSSPLAY mode; the mode is stored in `nx_crossplay/settings.cfg` in the game's user
+  folder) and adds the MULTIPLAYER: CROSSPLAY / STEAM line to the main menu. `install-linux.sh` and
+  `install-windows.ps1` find the game through Steam's `libraryfolders.vdf` (and, for the Windows build under Proton,
+  its prefix's user folder).
+
 ## Status Monitor
 
 `platform/switch/nx_saltynx.cpp` publishes the frame rate in SaltyNX's shared memory in the format of SaltyNX's
 NX-FPS plugin (which cannot see this game: it hooks NVN/EGL/Vulkan presents, the port draws with deko3d). Without
 SaltyNX it does nothing.
+
+SaltyNX normally reaches games by injecting itself before their code runs; homebrew is started differently, so the
+port connects to SaltyNX's `SaltySD` port itself at start-up. An application may hold only one session of its own
+on a named port and libnx's `sm:` session already uses it, so the port closes `sm:` for a moment, asks SaltyNX for
+the shared memory, ends that session and opens `sm:` again. Status Monitor looks for a running game when its overlay
+opens, so open it after the game has started.
 
 ## Shader warm-up
 
@@ -108,12 +132,13 @@ SD card. `nx/NxPreload.gd` loads the scenes the game can go to next on a worker 
 
 ## Performance
 
-Measured on a Switch OLED, handheld, stock clocks, 3D scale 100 %:
+Measured on a Switch OLED, handheld, stock clocks (GPU 307 MHz, no overclock), 3D scale 100 %, 30 fps lock off:
 
-- 60 fps in the bathroom, about 50 fps at the table, 53 fps in the corridor with low lighting quality (36 without).
+- 60 fps in the bathroom, about 57 fps at the table, about 52 fps in the closest view of the waiver, 53 fps in the
+  corridor with low lighting quality (36 without).
 - So the default 30 fps lock holds at full 3D resolution. Without the lock, dynamic resolution keeps the frame rate
   up where the game gets heavy.
-- First start: "Preparing shaders" for about a minute.
+- First start: "Preparing shaders" for about 5 minutes (once per install of a new NRO).
 
 ## Building
 
