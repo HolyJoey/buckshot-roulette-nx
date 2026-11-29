@@ -15,7 +15,7 @@
   --panel: #171513;       /* table wood in the dark */
   --line: #2c2824;
   --fg: #e8e1d3;          /* bone text, like the game's menu */
-  --muted: #9a9183;
+  --muted: #b8b0a2;
   --brass: #c9a24a;       /* shell brass: the accent */
   --brass-dim: #6e5a2c;
   --live: #b23a2e;        /* live shell: errors and the one warning */
@@ -30,7 +30,20 @@
 [hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.6; }
-.wrap { max-width: 760px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 64px; }
+.wrap { max-width: 760px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 64px; position: relative; z-index: 2; isolation: isolate; }
+/* a calm, nearly solid panel behind the text; the shells stay fully visible at the sides */
+.wrap::before { content: ""; position: absolute; inset: 0; z-index: -1; background: rgba(14,13,12,.84); }
+@media (min-width: 860px) {
+  .wrap::before { inset: 0 -56px; background: rgba(14,13,12,.92);
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent); }
+}
+#shells { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; image-rendering: pixelated; image-rendering: crisp-edges; display: block; }
+.shade { position: fixed; inset: 0; z-index: 1; pointer-events: none;
+  background: radial-gradient(ellipse 70% 80% at 50% 45%, rgba(14,13,12,.35) 0%, rgba(14,13,12,.1) 100%); }
+@media (max-width: 859px) { .shade { background: rgba(14,13,12,.2); } }
+.motion { position: fixed; right: max(12px, env(safe-area-inset-right, 0px)); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 6; font: 12px var(--mono); color: var(--muted); background: rgba(14,13,12,.85); border: 1px solid var(--line); padding: 5px 9px; cursor: pointer; }
+.motion:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 .scan { position: fixed; inset: 0; pointer-events: none; background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 2px, rgba(0,0,0,.18) 2px 3px); z-index: 5; }
 @media (prefers-reduced-motion: reduce) { .scan { display: none; } }
 .mock { font-family: var(--mono); font-size: 12px; color: var(--muted); border: 1px dashed var(--line); padding: 6px 10px; margin-bottom: 28px; }
@@ -54,7 +67,7 @@ h1 span { color: var(--brass); }
 .step > div { min-width: 0; }
 .step h2 { font-family: var(--display); font-weight: 400; font-size: 30px; line-height: 1; letter-spacing: .03em; margin: 2px 0 8px; }
 .step p { margin: 0 0 12px; max-width: 62ch; }
-.step.locked { opacity: .45; }
+.step.locked { opacity: .65; }
 @media (max-width: 520px) { .step { grid-template-columns: 1fr; } .step .no { font-size: 32px; margin-bottom: 4px; } }
 
 .drop { border: 1px dashed var(--brass-dim); background: var(--panel); padding: 22px; display: grid; gap: 10px; justify-items: start; }
@@ -104,9 +117,13 @@ a { color: var(--brass); text-underline-offset: 3px; }
 .small { font-size: 12.5px; color: var(--muted); }
 </style>
 <script src="app.js" defer></script>
+<script src="shells.js" defer></script>
 </head>
 <body>
+<canvas id="shells" aria-hidden="true"></canvas>
+<div class="shade" aria-hidden="true"></div>
 <div class="scan" aria-hidden="true"></div>
+<button class="motion" id="motion" type="button">Pause background</button>
 <div class="wrap">
   <header>
     <h1>BUCKSHOT ROULETTE <span>NX</span></h1>
