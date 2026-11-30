@@ -51,7 +51,7 @@ func _process(delta):
 		_set_dir(want)
 		repeat_t = -REPEAT_DELAY
 	elif dir != -1:
-		# Repeat with real time, not game time (the cheat menu can speed the game up).
+		# Repeat with real time, not game time (the game slows time down in places).
 		repeat_t += delta / max(Engine.time_scale, 0.01)
 		if repeat_t >= REPEAT_RATE:
 			repeat_t -= REPEAT_RATE

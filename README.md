@@ -37,7 +37,8 @@ The game switches between controller and touch by itself.
 - **Controller**: D-pad or left stick select, **A** confirm, **B** back, **X** reset. The right stick moves a cursor,
   **ZR** clicks.
 - **Touch**: tap the screen.
-- **+**: the port menu (graphics, controls, sound, cheats). Settings save when you close it.
+- **+**: the port menu (graphics, controls, online). Settings save when you close it. Sound, language and the
+  rest are in the game's own OPTIONS.
 - **-**: the game's own pause/exit. (CONTROLS > "Swap + and -" puts them the other way round.)
 
 ## Graphics settings
@@ -76,8 +77,8 @@ the network blocks the address lookup (the code then only works on your local ne
 
 **Crossplay with PC:** PC players with the Steam version can join Switch lobbies (and host them) with the crossplay
 mod, `BuckshotRouletteNX-crossplay-mod-*.zip` from the release:
-- Install: Windows: double-click `Install (Windows).bat`. Linux / Steam Deck: run `install-linux.sh`.
-  It finds the game in your Steam libraries by itself. Uninstall the same way with the Uninstall scripts.
+- Install: copy `override.cfg` into the game's folder and the `nx_crossplay` folder into the game's user folder;
+  the guide in the zip (README.txt) says where those are on Windows, Linux and Steam Deck. Uninstall: delete both.
 - The PC main menu then has **MULTIPLAYER: CROSSPLAY**. Select it to switch to **MULTIPLAYER: STEAM** (the game's
   normal Steam lobbies, with nothing changed) and back; the change applies the next time you start the game.
 - On PC, F7 shows and copies your own code, F8 lets in the player whose code is on the clipboard and F9 turns

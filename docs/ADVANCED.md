@@ -29,9 +29,6 @@ Switch build of Godot 4.1.1 that runs the game's own pack:
   - `nx/NxControls.gd`: the left stick works like the D-pad in the game's controller mode;
   - `nx/NxWarmup.gd`: the first-start shader warm-up;
   - `nx/NxPreload.gd`: background scene loading and the "Loading..." text;
-  - `nx/NxBench.gd`: the DEV performance test;
-  - `nx/NxCheats.gd`: the CHEATS tab's actions;
-  - `nx/NxRefShot.gd`: a test aid that captures fixed frames for comparing against the PC (only with a trigger file);
   - an `override.cfg` that registers these and selects the Compatibility renderer.
 
 ## SD layout
@@ -40,8 +37,7 @@ Switch build of Godot 4.1.1 that runs the game's own pack:
 sdmc:/switch/buckshot_roulette/
   buckshot_roulette.nro
   buckshot_roulette.pck   built from your Steam copy
-  nx_settings.cfg         port menu settings (saved when the menu closes)
-  nx_bench.txt            DEV performance test results, one block per run (date, place, settings)
+  nx_settings.cfg         port menu settings (saved when the menu closes, if one changed)
   nx_patch.pck            optional: newer port scripts, loaded over the main pack
   nx_debug.txt            optional (any content): extra [nx] log lines (slow frames, preload, lights)
   nx_env.txt              optional: NAME=VALUE lines set as environment variables at start (dkgl test switches:
@@ -52,7 +48,9 @@ sdmc:/switch/buckshot_roulette/
 
 ## Port menu (+)
 
-L / R switch tabs, D-pad moves, A selects.
+L / R switch tabs, D-pad moves, A selects. It pauses the game in single player only (pausing one side of an
+online match would stall it). Only settings a Switch needs are here; the rest is the game's own OPTIONS, where the
+port hides the PC-only choices (windowed/fullscreen, and controller or mouse: the port switches by itself).
 
 - **GRAPHICS**:
   - 30 fps lock (on by default)
@@ -60,30 +58,17 @@ L / R switch tabs, D-pad moves, A selects.
   - dynamic resolution (off by default; between the lowest 3D scale, default 75 %, and 100 %). Meant for playing
     without the 30 lock.
   - sharpening
-  - lights per object (default 6, applied after a restart): the renderer keeps the brightest lights on each object
   - low lighting quality (on by default): no specular shine, noticeably faster in lamp-lit rooms
   - fps overlay (fps, average frame time, slowest frame in the last half second, 3D resolution)
-- **DEV**: live switches for measuring performance (watch the fps overlay while flipping them):
-  - skip faint lights: drop lights fainter than N% of the brightest light on the same object
-  - depth prepass on/off
-  - anisotropic filtering off / 2x / 4x (game default) / 8x / 16x
-  - the game's retro screen filters on/off (changes the look a lot: for measuring only)
-  - merge screen filters (on by default): the game's two full-screen passes (color grading + posterization) in one
-  - run performance test here: about a minute at the current spot, each setting measured on its own, results on
-    screen and appended to `nx_bench.txt`
-  - prepare shaders again on next start
 - **CONTROLS**: swap + and - (on: + opens this menu, - is the game's pause/exit; the engine swaps the buttons),
   left stick moves the selection like the D-pad (the game's own controller mode: D-pad / A / B / X / +),
   plus a controls overview.
-- **SOUND**: volume per audio bus.
 - **ONLINE**: this player's own multiplayer code, and "let a player in with their code" for a host whose router
   does not open the port by itself.
-- **CHEATS**:
-  - show the shells
-  - spawn an item or fill your side
-  - restore health, put the dealer down to 1
-  - set the next shell, or make every shell live
-  - game speed, double damage, handcuff the dealer
+
+Fixed renderer settings (measured on the Switch; no switch for them in the menu): 6 lights per object (the renderer
+keeps the brightest ones on each object), depth prepass on, 4x anisotropic filtering (the game's own), the game's
+two screen filters merged into one pass (same picture).
 
 ## Multiplayer
 
@@ -102,9 +87,8 @@ calls over UDP:
   players. A player silent for 90 s counts as gone (a Switch loading a scene does not answer for a while).
 - PC mod: `mods/pc_crossplay/nx_crossplay/NxCrossplay.gd` rewrites `Steam.` to `NxSteam.` in the game's multiplayer
   scripts at start-up (only in CROSSPLAY mode; the mode is stored in `nx_crossplay/settings.cfg` in the game's user
-  folder) and adds the MULTIPLAYER: CROSSPLAY / STEAM line to the main menu. `install-linux.sh` and
-  `install-windows.ps1` find the game through Steam's `libraryfolders.vdf` (and, for the Windows build under Proton,
-  its prefix's user folder).
+  folder) and adds the MULTIPLAYER: CROSSPLAY / STEAM line to the main menu. The release zip has no installer: the
+  player copies `game folder/override.cfg` and `user folder/nx_crossplay/` by hand (README.txt in the zip).
 
 ## Status Monitor
 
@@ -124,7 +108,7 @@ On the first start, `nx/NxWarmup.gd` reads the game's scenes as data (no game co
 skinned mesh, particle system and screen shader, and draws them off screen: with and without a light, once per
 distinct environment setup (fog, sky), because the renderer compiles a separate variant for each. The compiled
 programs stay in the shader cache (`userdata`). It runs again only when the engine binary, the shader compiler
-version, "lights per object" or "low lighting quality" change, or after DEV > "Prepare shaders again on next start".
+version or "low lighting quality" change (delete `userdata/shader_cache` to force it).
 
 ## Scene loading
 

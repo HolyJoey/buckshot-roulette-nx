@@ -3,13 +3,23 @@ Buckshot Roulette NX - crossplay mod for the PC (Steam) version
 Lets the PC game play multiplayer with the Switch port (and with other PCs that have this mod), using the same
 18-digit lobby codes. Your Steam name, achievements and leaderboards stay as they are.
 
-Install
-  Windows:                 double-click "Install (Windows).bat".
-  Linux / Steam Deck:      run install-linux.sh (Steam Deck: in Desktop Mode, right-click it > Run In Konsole,
-                           or open a terminal here and type ./install-linux.sh).
-  The installer finds the game in your Steam libraries by itself. If it can't, it asks for the game folder
-  (Steam: right-click Buckshot Roulette > Manage > Browse local files).
-  Run it again after a game update, or to install a newer version of this mod.
+Install (two copies)
+  1. Copy override.cfg from "game folder" into the game's folder, next to the game's program.
+     Steam: right-click Buckshot Roulette > Manage > Browse local files, then open the folder with the program:
+       Windows:              Buckshot Roulette_windows  (has Buckshot Roulette.exe)
+       Linux / Steam Deck:   Buckshot Roulette_linux    (has Buckshot Roulette.x86_64)
+     If an override.cfg is already there (unusual), keep a copy of it: the mod's one replaces it.
+  2. Copy the nx_crossplay folder from "user folder" into the game's user folder:
+       Windows:              %APPDATA%\Godot\app_userdata\Buckshot Roulette
+                             (paste that into the address bar of a File Explorer window)
+       Linux / Steam Deck:   ~/.local/share/godot/app_userdata/Buckshot Roulette
+                             (Steam Deck: Desktop Mode, Dolphin, show hidden files with Ctrl+H)
+       Windows version in Proton:
+                             <Steam library>/steamapps/compatdata/2835570/pfx/drive_c/users/steamuser/AppData/
+                             Roaming/Godot/app_userdata/Buckshot Roulette
+     The user folder exists once the game has been started at least once.
+  After a game update, check that override.cfg is still in the game folder (an update can remove it).
+  For a newer version of this mod, copy both again over the old files.
 
 Steam or crossplay
   The main menu gets an extra line: MULTIPLAYER: CROSSPLAY. Select it to switch to MULTIPLAYER: STEAM and back.
@@ -29,18 +39,8 @@ Play (crossplay)
   - A code contains your internet address: share it only with people you play with.
 
 Uninstall
-  Windows: double-click "Uninstall (Windows).bat".   Linux / Steam Deck: run uninstall-linux.sh.
-  If you had your own override.cfg before, it is put back.
-
-By hand (if the installer does not work for you)
-  1. Copy mod/override.cfg into the folder with the game's program
-     ("Buckshot Roulette_windows" with Buckshot Roulette.exe, or "Buckshot Roulette_linux").
-  2. Copy the mod/nx_crossplay folder into the game's user folder:
-       Windows:               %APPDATA%\Godot\app_userdata\Buckshot Roulette
-       Linux / Steam Deck:    ~/.local/share/godot/app_userdata/Buckshot Roulette
-       Windows game in Proton: <Steam library>/steamapps/compatdata/2835570/pfx/drive_c/users/steamuser/AppData/
-                               Roaming/Godot/app_userdata/Buckshot Roulette
-  To remove it by hand, delete override.cfg from the game folder and the nx_crossplay folder from the user folder.
+  Delete override.cfg from the game folder and the nx_crossplay folder from the user folder.
+  (Or switch to MULTIPLAYER: STEAM in the menu: the mod then changes nothing.)
 
 License
   GPL-3.0-or-later (GPL-3.0.md). Source: the Buckshot Roulette NX repository. Buckshot Roulette is (c) Mike Klubnika;

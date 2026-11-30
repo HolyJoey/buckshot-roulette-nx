@@ -70,6 +70,7 @@ func _init() -> void:
 	# a stable player id (Steam IDs are 64-bit; any unique positive number works for the game)
 	var cfg := ConfigFile.new()
 	var path := "user://nx_multiplayer.cfg"
+	var changed := false
 	if cfg.load(path) == OK:
 		my_id = int(cfg.get_value("mp", "id", 0))
 		my_name = String(cfg.get_value("mp", "name", ""))
@@ -78,10 +79,13 @@ func _init() -> void:
 		randomize()
 		my_id = (randi() & 0x3FFFFFFF) * 1000003 + (randi() & 0xFFFFF) + 1
 		cfg.set_value("mp", "id", my_id)
+		changed = true
 	if my_name == "":
 		my_name = "Player %04d" % (my_id % 10000)
 		cfg.set_value("mp", "name", my_name)
-	cfg.save(path)
+		changed = true
+	if changed: # written once (first start), not on every start
+		cfg.save(path)
 	net = load((get_script() as Script).resource_path.get_base_dir().path_join("SteamNet.gd")).new(my_id, my_name)
 	net.forced_port = forced_port
 	net.lobby_ready.connect(_on_lobby_ready)
@@ -136,6 +140,8 @@ func nx_forced_port() -> bool:
 	return forced_port
 
 func nx_set_forced_port(on: bool) -> void:
+	if on == forced_port:
+		return
 	forced_port = on
 	net.forced_port = on
 	var cfg := ConfigFile.new()

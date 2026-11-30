@@ -44,6 +44,15 @@ body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--bo
 @media (max-width: 859px) { .shade { background: rgba(14,13,12,.2); } }
 .motion { position: fixed; right: max(12px, env(safe-area-inset-right, 0px)); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 6; font: 12px var(--mono); color: var(--muted); background: rgba(14,13,12,.85); border: 1px solid var(--line); padding: 5px 9px; cursor: pointer; }
 .motion:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+/* phones: the button sits at the top of the page and scrolls away (fixed, it covered the steps); the panel lets more of
+   the shells through; a note says where the build runs */
+.phone-note { display: none; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--brass); font-size: 14px; }
+@media (max-width: 700px) {
+  .motion { position: absolute; top: calc(10px + env(safe-area-inset-top, 0px)); bottom: auto; }
+  .wrap::before { background: rgba(14,13,12,.76); }
+  .wrap { padding-top: 52px; }
+}
+@media (max-width: 700px) and (pointer: coarse) { .phone-note { display: block; } }
 .scan { position: fixed; inset: 0; pointer-events: none; background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 2px, rgba(0,0,0,.18) 2px 3px); z-index: 5; }
 @media (prefers-reduced-motion: reduce) { .scan { display: none; } }
 .mock { font-family: var(--mono); font-size: 12px; color: var(--muted); border: 1px dashed var(--line); padding: 6px 10px; margin-bottom: 28px; }
@@ -129,6 +138,7 @@ a { color: var(--brass); text-underline-offset: 3px; }
     <h1>BUCKSHOT ROULETTE <span>NX</span></h1>
     <p class="lede">Make the Switch version from your own Steam copy, right here in the browser. Your game file never leaves this computer; you get one zip to copy onto the SD card.</p>
     <div class="facts"><span>Port <b id="portVersion">1.0.0</b></span><span>Game <b>v2.2.x</b> (Steam)</span><span>Output <b>~800 MB</b> zip</span><span>Needs a <b>PC or Steam Deck</b> with the game</span></div>
+    <p class="phone-note">On a phone? The build needs the game file, so open this page on the PC or Steam Deck that has Buckshot Roulette installed.</p>
   </header>
 
   <div class="rack" aria-label="Progress">

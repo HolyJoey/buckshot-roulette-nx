@@ -1,10 +1,11 @@
 extends CanvasLayer
 # "Buckshot Roulette NX" menu, toggled with + (or - with "Swap + and -" off; the engine swaps the buttons, the menu
-# always listens to JOY_BUTTON_BACK). Pauses the game. L/R switch tabs.
-# GRAPHICS: 30 fps lock, 3D render scale (manual or dynamic), fps overlay.
-# CONTROLS: left stick navigation, controls help.  SOUND: one volume slider per audio bus.
-# CHEATS: shell reveal, item spawn, health and shell tweaks.
-# Settings are saved to sdmc:/switch/buckshot_roulette/nx_settings.cfg when the menu closes.
+# always listens to JOY_BUTTON_BACK). Pauses the game (not in multiplayer). L/R switch tabs.
+# GRAPHICS: 30 fps lock, 3D render scale (manual or dynamic), sharpening, low lighting, fps overlay.
+# CONTROLS: left stick navigation, swap + and -, controls help.  ONLINE: multiplayer codes.
+# Only Switch-specific settings: everything else is the game's own OPTIONS (which hides its PC-only window and device
+# choices on the Switch, see _hide_pc_options).
+# Settings are saved to sdmc:/switch/buckshot_roulette/nx_settings.cfg when the menu closes (only when one changed).
 
 const CFG_PATH := "sdmc:/switch/buckshot_roulette/nx_settings.cfg"
 const SCALE_MIN := 0.5
@@ -20,15 +21,11 @@ var dynamic := false
 var sharpness := 0.5
 var dyn_min := 0.6 # lowest 3D scale dynamic resolution may use (Switch: 0.8 cannot hold 30 in the corridor; saved as dyn_min_v2)
 var overlay := false
-var show_shells := false
-var bus_volume := {} # bus name -> linear volume (only buses the user changed)
-var item_pick := 0
-var game_speed := 1.0
-var cheats: Node # NxCheats.gd
 var stick_nav := true
 var swap_plus_minus := true # + opens this menu, - is the game's pause/exit (engine swaps the two buttons)
 var lbl_controls_help: Label
-var lights_per_object := 6 # read by the engine at startup (brightest lights per object are kept)
+# brightest lights kept per object: the pack's override.cfg sets it (6); part of the shader warm-up key
+var lights_per_object := int(ProjectSettings.get_setting("rendering/limits/opengl/max_lights_per_object", 6))
 var low_lighting := true
 var compat: Node
 var verbose := false # extra [nx] log lines; on when nx_debug.txt exists
@@ -40,8 +37,6 @@ var slider: HSlider
 var lbl_scale: Label
 var lbl_info: Label
 var lbl_overlay: Label
-var lbl_shells: Label
-var lbl_cheat: Label
 var first_focus := {} # tab index -> Control
 var was_paused := false
 
@@ -61,8 +56,7 @@ var worst_ms := 0.0 # slowest frame in the last 0.5 s window (shows stutter that
 var win_worst := 0.0
 var last_usec := 0
 var spike_ms := 0.0 # a slow frame: the next frame logs what Godot measured for it
-# DEV tab (live switches for A/B performance tests; saved like the other settings)
-const ANISO_NAMES := ["off", "2x", "4x", "8x", "16x"]
+# Renderer switches (fixed: measured on the Switch, see docs/ADVANCED.md)
 var dev_light_threshold := 0.0 # drop lights fainter than this fraction of the object's brightest
 var dev_depth_prepass := true # on: faster since the dkgl barrier work (DEV test 2026-11: table 48 -> 60 fps, corridor 25.8 -> 28.6); saved as depth_prepass_v3
 var dev_anisotropy := 2 # the game's own setting (4x)
@@ -72,7 +66,6 @@ var warmup_key := "" # NxWarmup key of the last completed shader warm-up ("" = r
 var warmup_keys := {} # every renderer's warm-up key (the deko3d test build shares this settings file)
 var warmup: Node # running warm-up, or null
 var preload_node: Node
-var bench: Node # running performance test, or null
 
 func _ready():
 	layer = 127
@@ -93,9 +86,6 @@ func _ready():
 		controls.name = "NxControls"
 		controls.menu = self
 		add_child(controls)
-	cheats = load("res://nx/NxCheats.gd").new()
-	cheats.name = "NxCheats"
-	add_child(cheats)
 	_build_ui()
 	_apply_all()
 	# Per-object fade (GeometryInstance3D.transparency) emulation for the OpenGL renderer; script lives in the patch pack.
@@ -183,25 +173,18 @@ func _load():
 		overlay = c.get_value("nx", "overlay", overlay)
 		sharpness = clamp(float(c.get_value("nx", "sharpness", sharpness)), 0.0, 1.0)
 		dyn_min = clamp(float(c.get_value(gfx, "dyn_min_v2", dyn_min)), SCALE_MIN, SCALE_MAX)
-		show_shells = c.get_value("nx", "show_shells", show_shells)
-		bus_volume = c.get_value("nx", "bus_volume", {})
 		stick_nav = c.get_value("nx", "stick_nav", stick_nav)
 		swap_plus_minus = c.get_value("nx", "swap_plus_minus", swap_plus_minus)
 		low_lighting = c.get_value(gfx, "low_lighting", low_lighting)
-		dev_light_threshold = clamp(float(c.get_value("dev", "light_threshold", dev_light_threshold)), 0.0, 0.5)
-		dev_depth_prepass = c.get_value("dev", "depth_prepass_v3", dev_depth_prepass)
-		dev_anisotropy = clamp(int(c.get_value("dev", "anisotropy", dev_anisotropy)), 0, 4)
-		dev_screen_filters = c.get_value("dev", "screen_filters", dev_screen_filters)
-		dev_merge_filters = c.get_value("dev", "merge_filters", dev_merge_filters)
 		for slot in (c.get_section_keys("warmup") if c.has_section("warmup") else []):
 			warmup_keys[slot] = c.get_value("warmup", slot, "")
 		warmup_key = warmup_keys.get(_warmup_slot(), "")
-		lights_per_object = clamp(int(c.get_value("nx", "lights_per_object", lights_per_object)), 4, 8)
 	dyn_scale = rscale # dynamic resolution starts from the chosen 3D scale
 
 func _save():
 	var c := ConfigFile.new()
-	c.load(CFG_PATH) # keep what the other build saved (its graphics section, its warm-up key)
+	var loaded := c.load(CFG_PATH) == OK # keep what the other build saved (its graphics section, its warm-up key)
+	var before := c.encode_to_text()
 	var gfx := _gfx_section()
 	c.set_value(gfx, "lock30", lock30)
 	c.set_value(gfx, "scale", rscale)
@@ -209,20 +192,20 @@ func _save():
 	c.set_value("nx", "overlay", overlay)
 	c.set_value("nx", "sharpness", sharpness)
 	c.set_value(gfx, "dyn_min_v2", dyn_min)
-	c.set_value("nx", "show_shells", show_shells)
-	c.set_value("nx", "bus_volume", bus_volume)
 	c.set_value("nx", "stick_nav", stick_nav)
 	c.set_value("nx", "swap_plus_minus", swap_plus_minus)
-	c.set_value("nx", "lights_per_object", lights_per_object)
 	c.set_value(gfx, "low_lighting", low_lighting)
-	c.set_value("dev", "light_threshold", dev_light_threshold)
-	c.set_value("dev", "depth_prepass_v3", dev_depth_prepass)
-	c.set_value("dev", "anisotropy", dev_anisotropy)
-	c.set_value("dev", "screen_filters", dev_screen_filters)
-	c.set_value("dev", "merge_filters", dev_merge_filters)
 	warmup_keys[_warmup_slot()] = warmup_key
+	# settings of earlier versions that are gone now (cheats, per-bus volume, lights per object, DEV tab)
+	for k in ["show_shells", "bus_volume", "lights_per_object"]:
+		if c.has_section_key("nx", k):
+			c.erase_section_key("nx", k)
+	if c.has_section("dev"):
+		c.erase_section("dev")
 	for slot in warmup_keys:
 		c.set_value("warmup", slot, warmup_keys[slot])
+	if loaded and c.encode_to_text() == before:
+		return OK # nothing changed: no write to the SD card
 	var err := c.save(CFG_PATH)
 	if err != OK or verbose:
 		print("[nx menu] saved settings: ", err)
@@ -233,13 +216,8 @@ func _apply_all():
 	_apply_lock()
 	_set_scale(dyn_scale if dynamic else rscale)
 	lbl_overlay.visible = overlay
-	lbl_shells.visible = show_shells
 	_apply_controls()
 	_apply_dev()
-	for bus in bus_volume:
-		var i := AudioServer.get_bus_index(bus)
-		if i >= 0:
-			AudioServer.set_bus_volume_db(i, linear_to_db(max(float(bus_volume[bus]), 0.0001)))
 
 func _apply_lock():
 	ProjectSettings.set_setting("nx/swap_interval", 2 if lock30 else 1)
@@ -247,7 +225,7 @@ func _apply_lock():
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
 	_reset_dynamic()
 
-# Engine-side DEV switches are polled by the GLES3 renderer every frame (rasterizer_scene_gles3.cpp _nx_poll_settings).
+# Engine-side renderer switches are polled by the GLES3 renderer every frame (rasterizer_scene_gles3.cpp _nx_poll_settings).
 func _apply_dev():
 	ProjectSettings.set_setting("nx/light_threshold", dev_light_threshold)
 	ProjectSettings.set_setting("nx/depth_prepass", dev_depth_prepass)
@@ -381,9 +359,6 @@ func _build_ui():
 
 	_build_graphics_tab()
 	_build_controls_tab()
-	_build_sound_tab()
-	_build_cheats_tab()
-	_build_dev_tab()
 	_build_online_tab()
 	_build_footer(v)
 	_build_overlays()
@@ -421,12 +396,6 @@ func _build_graphics_tab():
 		sharpness = val
 		ProjectSettings.set_setting("nx/sharpness", val)
 		lbl_sharp.text = "Sharpening %d%%" % round(val * 100))
-	var lbl_lights := Label.new()
-	lbl_lights.text = "Lights per object %d (restart)" % lights_per_object
-	_slider_row(g, lbl_lights, 4, 8, 1, lights_per_object, func(val):
-		lights_per_object = int(val)
-		lbl_lights.text = "Lights per object %d (restart)" % lights_per_object
-		lbl_info.text = "Fewer = faster in busy rooms. Applies after a restart.")
 	_check(g, "Low lighting quality (no shine, faster)", low_lighting, func(on):
 		low_lighting = on
 		if compat:
@@ -443,314 +412,6 @@ func _build_controls_tab():
 	lbl_controls_help = help
 	k.add_child(help)
 
-# A slider per audio bus.
-func _build_sound_tab():
-	var s := _page("SOUND")
-	for i in AudioServer.bus_count:
-		var bus := AudioServer.get_bus_name(i)
-		var lbl := Label.new()
-		var vol := db_to_linear(AudioServer.get_bus_volume_db(i))
-		lbl.text = "%s  %d%%" % [bus, round(vol * 100)]
-		var sl := _slider_row(s, lbl, 0.0, 1.0, 0.05, clamp(vol, 0.0, 1.0), func(val):
-			AudioServer.set_bus_volume_db(i, linear_to_db(max(val, 0.0001)))
-			bus_volume[bus] = val
-			lbl.text = "%s  %d%%" % [bus, round(val * 100)])
-		if i == 0:
-			first_focus[2] = sl
-	var note := Label.new()
-	note.text = "The game's own volume option also sets Master."
-	note.modulate = Color(0.7, 0.7, 0.7)
-	s.add_child(note)
-
-func _build_cheats_tab():
-	var c := _page("CHEATS")
-	first_focus[3] = _check(c, "Show the shells in the shotgun", show_shells, func(on): show_shells = on; lbl_shells.visible = on)
-	var lbl_item := Label.new()
-	var item_slider := _slider_row(c, lbl_item, 0, cheats.ITEMS.size() - 1, 1, 0, func(val):
-		item_pick = int(val)
-		lbl_item.text = "Item: %s" % cheats.ITEMS[item_pick].capitalize())
-	lbl_item.text = "Item: %s" % cheats.ITEMS[0].capitalize()
-	item_slider.custom_minimum_size = Vector2(160, 24)
-	var lbl_speed := Label.new()
-	lbl_speed.text = "Game speed x%.1f" % game_speed
-	_slider_row(c, lbl_speed, 1.0, 3.0, 0.5, game_speed, func(val):
-		game_speed = val
-		Engine.time_scale = val
-		lbl_speed.text = "Game speed x%.1f" % val)
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 6)
-	c.add_child(grid)
-	_button(grid, "Spawn the item on my side", func(): lbl_cheat.text = cheats.spawn(cheats.ITEMS[item_pick], 1))
-	_button(grid, "Fill my side with random items", func(): lbl_cheat.text = cheats.spawn("", 8))
-	_button(grid, "Restore my health", func(): lbl_cheat.text = cheats.health(true))
-	_button(grid, "Dealer down to 1 charge", func(): lbl_cheat.text = cheats.health(false))
-	_button(grid, "Make the next shell blank", func(): lbl_cheat.text = cheats.next_shell("blank"))
-	_button(grid, "Make the next shell live", func(): lbl_cheat.text = cheats.next_shell("live"))
-	_button(grid, "Make every shell live", func(): lbl_cheat.text = cheats.all_shells("live"))
-	_button(grid, "Double damage (sawed-off)", func(): lbl_cheat.text = cheats.double_damage())
-	_button(grid, "Handcuff the dealer", func(): lbl_cheat.text = cheats.cuff_dealer())
-	lbl_cheat = Label.new()
-	lbl_cheat.modulate = Color(0.75, 0.75, 0.75)
-	c.add_child(lbl_cheat)
-
-# Live switches for measuring (watch the fps overlay while toggling).
-func _build_dev_tab():
-	var dv := _page("DEV")
-	var lbl_thr := Label.new()
-	var thr_text := func(v): return "Skip faint lights: %s" % ("off" if v <= 0.0 else "< %d%% of brightest" % round(v * 100))
-	lbl_thr.text = thr_text.call(dev_light_threshold)
-	first_focus[4] = _slider_row(dv, lbl_thr, 0.0, 0.2, 0.05, dev_light_threshold, func(val):
-		dev_light_threshold = val
-		lbl_thr.text = thr_text.call(val)
-		_apply_dev())
-	_check(dv, "Depth prepass (draw depth first, then shade)", dev_depth_prepass, func(on): dev_depth_prepass = on; _apply_dev())
-	var lbl_aniso := Label.new()
-	lbl_aniso.text = "Anisotropic filtering %s" % ANISO_NAMES[dev_anisotropy]
-	_slider_row(dv, lbl_aniso, 0, 4, 1, dev_anisotropy, func(val):
-		dev_anisotropy = int(val)
-		lbl_aniso.text = "Anisotropic filtering %s" % ANISO_NAMES[dev_anisotropy]
-		_apply_dev())
-	_check(dv, "Retro screen filters (game's post-processing)", dev_screen_filters, func(on): dev_screen_filters = on; _apply_dev())
-	_check(dv, "Merge screen filters into one pass (same look)", dev_merge_filters, func(on): dev_merge_filters = on; _apply_dev())
-	_button(dv, "Run performance test here (about 1 minute)", _run_bench)
-	_button(dv, "Blood splatter test (saves 2 screenshots)", _splatter_test)
-	_button(dv, "Shot smoke test at the table (about 20 s)", _smoke_test)
-	_button(dv, "Spot test: what costs time here (about 30 s)", _spot_test)
-	_button(dv, "Prepare shaders again on next start", func():
-		warmup_key = ""
-		lbl_info.text = "Shaders will be prepared on the next start." if _save() == OK else "Could not save.")
-	var dnote := Label.new()
-	dnote.text = "Live switches for measuring. Lights per object is under GRAPHICS (restart)."
-	dnote.modulate = Color(0.7, 0.7, 0.7)
-	dv.add_child(dnote)
-
-# Test aid: shows the game's blood splatter plane (as after killing the dealer) and saves the screen without and with it
-# next to the log, with the plane's state, to see whether the renderer draws it.
-func _splatter_test():
-	var shooter: Node = null
-	for n in get_tree().root.find_children("*", "", true, false):
-		var sc = n.get_script()
-		if sc and str(sc.resource_path).ends_with("ShotgunShooting.gd"):
-			shooter = n
-			break
-	if shooter == null:
-		lbl_info.text = "Start a game first (table)."
-		return
-	_toggle_menu()
-	var g: GeometryInstance3D = shooter.mat_splatter
-	var dir := "sdmc:/switch/buckshot_roulette" if DirAccess.dir_exists_absolute("sdmc:/switch/buckshot_roulette") else OS.get_user_data_dir()
-	for i in 10:
-		await get_tree().process_frame
-	get_viewport().get_texture().get_image().save_png(dir + "/splat_before.png")
-	# The game's own kill-shot sequence (slow motion, the four layers, the fade animation), screenshots at set times.
-	shooter.timescale.BeginTimeScaleLerp(.2, 1.0)
-	shooter.BloodSplatter()
-	var t0 := Time.get_ticks_msec()
-	for at in [500, 1000, 1500, 2500]:
-		while Time.get_ticks_msec() - t0 < at:
-			await get_tree().process_frame
-		var m = g.material_override
-		var ap: AnimationPlayer = shooter.anim_splatter
-		print("[nx splat] %d ms: time %.2fx transparency %.2f | %s mode %d alpha %.2f | anim '%s' at %.2f playing %s | visible %s" % [at, Engine.time_scale,
-				g.transparency, m.albedo_texture.resource_path.get_file() if m.albedo_texture else "none", m.transparency, m.albedo_color.a,
-				ap.current_animation, ap.current_animation_position if ap.is_playing() else -1.0, ap.is_playing(), g.is_visible_in_tree()])
-		get_viewport().get_texture().get_image().save_png(dir + "/splat_flow_%d.png" % at)
-	print("[nx splat] saved splat_before.png and splat_flow_*.png")
-
-# Test aid: the shotgun's muzzle smoke (82 lit, transparent quads ~14 m wide, 10 s life) and what it costs the GPU.
-# Fires it and measures the next 3 s: none, as is, unlit with a tint for the lamps' light; results in the log and on
-# the info line.
-func _smoke_test():
-	var smoke: GPUParticles3D = null
-	for n in get_tree().root.find_children("particle_smoke muzzle", "GPUParticles3D", true, false):
-		if String(n.get_path()).contains("shotgun main parent"):
-			smoke = n
-	if smoke == null:
-		lbl_info.text = "Sit at the table first."
-		return
-	_toggle_menu()
-	var mat: BaseMaterial3D = smoke.material_override if smoke.material_override else smoke.draw_pass_1.surface_get_material(0)
-	var shading := mat.shading_mode
-	var amount := smoke.amount
-	# uncapped and at a fixed resolution while measuring, as the performance test does
-	var saved_vsync := DisplayServer.window_get_vsync_mode()
-	var saved_dynamic := dynamic
-	dynamic = false
-	_set_scale(rscale)
-	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
-	var results := []
-	var albedo := mat.albedo_color
-	var tint := _smoke_tint(smoke)
-	for variant in ["none", "as is", "unlit tinted"]:
-		var undo := []
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED if variant == "unlit tinted" else shading
-		mat.albedo_color = Color(albedo.r * tint.r, albedo.g * tint.g, albedo.b * tint.b, albedo.a) if variant == "unlit tinted" else albedo
-		for f in 20:
-			await get_tree().process_frame
-		if variant != "none":
-			smoke.restart()
-			smoke.emitting = true
-		var t0 := Time.get_ticks_usec()
-		var last := t0
-		var frames := 0
-		var worst := 0
-		while Time.get_ticks_usec() - t0 < 3000000:
-			await get_tree().process_frame
-			var now := Time.get_ticks_usec()
-			worst = max(worst, now - last)
-			last = now
-			frames += 1
-		var avg := (last - t0) / 1000.0 / frames
-		results.append("%s %.1f ms (worst %d)" % [variant, avg, worst / 1000])
-		print("[nx smoke] %-12s avg %.1f ms (%.1f fps), worst %d ms" % [variant, avg, 1000.0 / avg, worst / 1000])
-		smoke.emitting = false
-		_undo_limit_lights(smoke, undo)
-		for f in 4:
-			await get_tree().process_frame
-	DisplayServer.window_set_vsync_mode(saved_vsync)
-	dynamic = saved_dynamic
-	mat.albedo_color = albedo
-	mat.shading_mode = shading
-	smoke.amount = amount
-	smoke.restart()
-	smoke.emitting = false
-	lbl_info.text = "Smoke: " + ", ".join(results)
-
-# The light a lit smoke quad gets at the emitter, as a colour to multiply its albedo with when drawn unshaded: the
-# lamps in reach (Godot's omni/spot attenuation, an average facing of 0.5) plus a colour ambient light.
-var smoke_tint_scale := 1.0
-func _smoke_tint(g: Node3D) -> Color:
-	var pos := g.global_position
-	var e := Color(0, 0, 0)
-	for l in get_tree().root.find_children("*", "Light3D", true, false):
-		if l is DirectionalLight3D or !l.is_visible_in_tree() or l.light_energy <= 0.001:
-			continue
-		var r: float = l.omni_range if l is OmniLight3D else l.spot_range
-		var decay: float = l.omni_attenuation if l is OmniLight3D else l.spot_attenuation
-		var d: float = l.global_position.distance_to(pos)
-		if d >= r:
-			continue
-		var nd := pow(d / r, 4.0)
-		var att := pow(max(1.0 - nd, 0.0), 2.0) * pow(max(d, 0.0001), -decay)
-		# as the renderer feeds it (rasterizer_scene_gles3.cpp): linear colour, lamps that cast shadows on PC dimmed by
-		# their own factor or 0.4; Lambert's 1/PI cancels the renderer's PI
-		var k: float = l.light_energy * att * 0.5
-		if l.shadow_enabled:
-			k *= l.light_indirect_energy if l.light_indirect_energy != 1.0 else 0.4
-		e += l.light_color.srgb_to_linear() * k
-	var env: Environment = get_viewport().find_world_3d().environment if get_viewport().find_world_3d() else null
-	if env and env.ambient_light_source == Environment.AMBIENT_SOURCE_COLOR:
-		e += env.ambient_light_color * env.ambient_light_energy
-	e = Color(e.r * smoke_tint_scale, e.g * smoke_tint_scale, e.b * smoke_tint_scale)
-	print("[nx smoke] tint for unlit smoke: %.3f %.3f %.3f (scale %.2f)" % [e.r, e.g, e.b, smoke_tint_scale])
-	return e
-
-# Lights only the given object with its n strongest lamps (by brightness at its position): the object moves to render
-# layer 20 alone, which the other lamps leave out of their cull mask. Returns what to undo.
-const SMOKE_LAYER := 1 << 19
-func _limit_lights(g: GeometryInstance3D, n: int) -> Array:
-	var pos := g.global_position
-	var lamps := []
-	for l in get_tree().root.find_children("*", "Light3D", true, false):
-		if l is DirectionalLight3D or !l.is_visible_in_tree() or l.light_energy <= 0.001:
-			continue
-		var r: float = l.omni_range if l is OmniLight3D else l.spot_range
-		var d: float = l.global_position.distance_to(pos)
-		if d >= r:
-			continue
-		lamps.append([l.light_energy * pow(1.0 - d / r, 2.0), l])
-	lamps.sort_custom(func(a, b): return a[0] > b[0])
-	var undo := [g.layers]
-	g.layers = SMOKE_LAYER
-	var names := []
-	for i in lamps.size():
-		var l: Light3D = lamps[i][1]
-		if i < n:
-			names.append("%s %.2f" % [l.name, lamps[i][0]])
-			continue
-		undo.append([l, l.light_cull_mask])
-		l.light_cull_mask = l.light_cull_mask & ~SMOKE_LAYER
-	print("[nx smoke] %d lamps reach the smoke; kept: %s" % [lamps.size(), ", ".join(names)])
-	return undo
-
-func _undo_limit_lights(g: GeometryInstance3D, undo: Array):
-	if undo.is_empty():
-		return
-	g.layers = undo[0]
-	for i in range(1, undo.size()):
-		undo[i][0].light_cull_mask = undo[i][1]
-
-# Test aid: what costs GPU/CPU time at the current spot. Frame time with everything, then with one thing left out at a
-# time: all 2D, all 3D, sharpening, each lamp in view (hidden), each listed in the log with the time it saves.
-var spot_run := 0
-func _spot_test():
-	_toggle_menu()
-	spot_run += 1
-	var shot_dir := "sdmc:/switch/buckshot_roulette" if DirAccess.dir_exists_absolute("sdmc:/switch/buckshot_roulette") else OS.get_user_data_dir()
-	var saved_vsync := DisplayServer.window_get_vsync_mode()
-	var saved_dynamic := dynamic
-	dynamic = false
-	_set_scale(rscale)
-	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
-	var vp := get_viewport()
-	var cam := vp.get_camera_3d()
-	var tests := [["everything", Callable(), Callable()]]
-	tests.append(["no 2D", func(): vp.canvas_cull_mask = 0, func(): vp.canvas_cull_mask = 0xffffffff])
-	tests.append(["no 3D", func(): get_tree().root.disable_3d = true, func(): get_tree().root.disable_3d = false])
-	var sharp_saved = ProjectSettings.get_setting("nx/sharpness", 0.0)
-	tests.append(["no sharpening", func(): ProjectSettings.set_setting("nx/sharpness", 0.0), func(): ProjectSettings.set_setting("nx/sharpness", sharp_saved)])
-	for l in get_tree().root.find_children("*", "Light3D", true, false):
-		if !l.is_visible_in_tree() or l.light_energy <= 0.001 or l is DirectionalLight3D:
-			continue
-		var r: float = l.omni_range if l is OmniLight3D else l.spot_range
-		if cam and l.global_position.distance_to(cam.global_position) > r + 30.0:
-			continue
-		var lamp: Light3D = l
-		tests.append(["lamp " + String(l.name), func(): lamp.visible = false, func(): lamp.visible = true])
-	var base := 0.0
-	var lines := []
-	for t in tests:
-		if t[1].is_valid():
-			t[1].call()
-		for f in 15:
-			await get_tree().process_frame
-		var t0 := Time.get_ticks_usec()
-		var frames := 0
-		while Time.get_ticks_usec() - t0 < 1200000:
-			await get_tree().process_frame
-			frames += 1
-		var ms := (Time.get_ticks_usec() - t0) / 1000.0 / frames
-		# the picture without it, next to its cost (after measuring: saving the file takes a moment)
-		var shot := "spot_%d_%s.png" % [spot_run, String(t[0]).replace(" ", "_").replace("/", "_")]
-		get_viewport().get_texture().get_image().save_png(shot_dir.path_join(shot))
-		if t[2].is_valid():
-			t[2].call()
-		if t[0] == "everything":
-			base = ms
-		lines.append([base - ms, "%-40s %5.1f ms (saves %4.1f ms)" % [t[0], ms, base - ms]])
-	lines.sort_custom(func(a, b): return a[0] > b[0])
-	print("[nx spot] at %s, looking %s, everything %.1f ms (%.1f fps):" % [str(cam.global_position.snapped(Vector3(0.1, 0.1, 0.1))) if cam else "?",
-			str(cam.global_rotation_degrees.snapped(Vector3(1, 1, 1))) if cam else "?", base, 1000.0 / base])
-	for l in lines:
-		print("[nx spot]   " + l[1])
-	DisplayServer.window_set_vsync_mode(saved_vsync)
-	dynamic = saved_dynamic
-	print("[nx spot] screenshots: spot_%d_*.png" % spot_run)
-	lbl_info.text = "Spot test done: %.1f ms here; biggest: %s" % [base, lines[0][1].strip_edges() if lines.size() > 0 else "-"]
-
-func _run_bench():
-	if bench != null or !ResourceLoader.exists("res://nx/NxBench.gd"):
-		return
-	_toggle_menu() # close: the game keeps running while it measures
-	bench = load("res://nx/NxBench.gd").new()
-	bench.name = "NxBench"
-	bench.menu = self
-	add_child(bench)
-	bench.finished.connect(func(): bench = null)
-	await get_tree().process_frame
-	bench.run()
 
 # Multiplayer over codes (the Steam stand-in, res://nx/SteamNet.gd): the host's code comes from the game's own lobby
 # screen ("copy lobby ID" shows it). A player whose host cannot be reached reads their own code here, and the host
@@ -766,7 +427,7 @@ func _build_online_tab():
 	o.add_child(help)
 	lbl_mycode = Label.new()
 	o.add_child(lbl_mycode)
-	first_focus[5] = _button(o, "Show my code", func():
+	first_focus[2] = _button(o, "Show my code", func():
 		var st = get_node_or_null("/root/Steam")
 		if st and st.has_method("nx_open"):
 			st.nx_open()
@@ -826,12 +487,6 @@ func _build_overlays():
 	lbl_overlay.add_theme_constant_override("outline_size", 4)
 	add_child(lbl_overlay)
 
-	lbl_shells = Label.new()
-	lbl_shells.position = Vector2(8, 24)
-	lbl_shells.add_theme_color_override("font_outline_color", Color.BLACK)
-	lbl_shells.add_theme_constant_override("outline_size", 4)
-	add_child(lbl_shells)
-
 func _refresh():
 	var sc: float = dyn_scale if dynamic else rscale
 	var vp := get_tree().root.get_visible_rect().size
@@ -853,7 +508,9 @@ func _toggle_menu():
 	var tree := get_tree()
 	if panel.visible:
 		was_paused = tree.paused
-		tree.paused = true
+		# single player only: pausing one side of an online match would stall it (the other player keeps going)
+		if !_in_multiplayer():
+			tree.paused = true
 		_refresh()
 		_refresh_online()
 		lbl_info.text = "D-pad: move   Left/Right: change slider   A: select   L/R: tab   %s: close" % _menu_btn()
@@ -867,11 +524,15 @@ func _toggle_menu():
 		if f:
 			f.release_focus()
 
+func _in_multiplayer() -> bool:
+	var sc := get_tree().current_scene
+	return sc != null and sc.scene_file_path.begins_with("res://multiplayer/")
+
 func _input(event):
 	if not (event is InputEventJoypadButton):
 		return
 	if event.button_index == JOY_BUTTON_BACK:
-		if warmup != null or bench != null:
+		if warmup != null:
 			get_viewport().set_input_as_handled()
 			return
 		if event.pressed:
@@ -881,6 +542,42 @@ func _input(event):
 		var d := -1 if event.button_index == JOY_BUTTON_LEFT_SHOULDER else 1
 		tabs.current_tab = (tabs.current_tab + d + tabs.get_tab_count()) % tabs.get_tab_count()
 		get_viewport().set_input_as_handled()
+
+# The game's OPTIONS screens have PC-only choices that do nothing on a Switch (always full screen; the port switches
+# between controller and touch/cursor by itself): windowed/fullscreen under AUDIO/VIDEO and the device choice under
+# CONTROLLER (REBINDING stays). Their buttons, pictures and selection brackets are hidden; the game only fades them
+# (modulate), never shows them again. Focus neighbours that point at a hidden button pass on to its own neighbour.
+var last_scene: Node
+const PC_OPTIONS := {
+	"Camera/dialogue UI/menu ui/options_audio video": ["option monitor_windowed", "option monitor_fullscreen",
+		"bracket selection_windowed", "bracket selection_fullscreen", "true button_windowed", "true button_fullscreen"],
+	"Camera/dialogue UI/menu ui/options_controller": ["device controller", "device mouse", "select device",
+		"bracket selection_controller", "bracket selection_mouse", "true button_controller enable", "true button_mouse enable"],
+}
+func _hide_pc_options(sc: Node):
+	var hidden := 0
+	for parent in PC_OPTIONS:
+		for n in PC_OPTIONS[parent]:
+			var c := sc.get_node_or_null(NodePath(parent + "/" + n))
+			if c is CanvasItem:
+				c.visible = false
+				hidden += 1
+	# where the game puts the focus when a screen opens: never on a hidden button
+	var mm: Node = null
+	for n in sc.find_children("*", "", true, false):
+		var scr = n.get_script()
+		if scr and str(scr.resource_path).ends_with("MenuManager.gd"):
+			mm = n
+			break
+	if mm:
+		for f in [["firstFocus_audioVideo", "options_audio video/true button_increase"], ["firstFocus_controller", "options_controller/true button_rebinding"]]:
+			var cur = mm.get(f[0])
+			if cur is Control and !cur.visible:
+				var to := sc.get_node_or_null(NodePath("Camera/dialogue UI/menu ui/" + f[1]))
+				if to:
+					mm.set(f[0], to)
+	if verbose or hidden != 13:
+		print("[nx menu] hid %d PC-only option items of 13" % hidden)
 
 # ---------------- dynamic resolution + overlay ----------------
 var settle_until := 0.0
@@ -894,7 +591,12 @@ func _reset_dynamic():
 
 func _process(delta):
 	now += delta
-	# fps from real time: delta is scaled by Engine.time_scale (the game speed cheat).
+	var cur := get_tree().current_scene
+	if cur != last_scene:
+		last_scene = cur
+		if cur and cur.scene_file_path == "res://scenes/menu.tscn":
+			_hide_pc_options(cur)
+	# fps from real time (delta is scaled by Engine.time_scale, which the game changes for slow motion)
 	var usec := Time.get_ticks_usec()
 	var real: float = (usec - last_usec) / 1000000.0 if last_usec > 0 else delta
 	last_usec = usec
@@ -927,8 +629,6 @@ func _process(delta):
 			var sc: float = dyn_scale if dynamic else rscale
 			var vp := get_tree().root.get_visible_rect().size
 			lbl_overlay.text = "%.0f fps  %.1f ms  worst %.0f ms  3D %dx%d%s" % [fps_value, ms_value, worst_ms, round(vp.x * sc), round(vp.y * sc), " auto" if dynamic else ""]
-		if show_shells:
-			lbl_shells.text = cheats.shells_text()
 		_log_slow()
 	if !dynamic or get_tree().paused:
 		return

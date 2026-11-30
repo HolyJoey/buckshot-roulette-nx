@@ -29,7 +29,6 @@ OVERRIDE = b"""[autoload]
 Steam="*res://nx/SteamStub.gd"
 NxCursor="*res://nx/NxCursor.gd"
 NxMenu="*res://nx/NxMenu.gd"
-NxRefShot="*res://nx/NxRefShot.gd"
 
 [rendering]
 

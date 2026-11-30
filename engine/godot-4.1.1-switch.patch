@@ -1513,17 +1513,16 @@ index 0000000..90f1170
 +    env.Append(CXXFLAGS=["-Wno-template-id-cdtor"])
 diff --git a/platform/switch/display_server_switch.cpp b/platform/switch/display_server_switch.cpp
 new file mode 100644
-index 0000000..b367d24
+index 0000000..468279e
 --- /dev/null
 +++ b/platform/switch/display_server_switch.cpp
-@@ -0,0 +1,553 @@
+@@ -0,0 +1,536 @@
 +#include "display_server_switch.h"
 +
 +#include "core/config/project_settings.h"
 +#include "core/input/input.h"
 +#include "core/os/os.h"
 +#include "core/os/time.h"
-+#include "core/io/config_file.h"
 +#include "core/io/file_access.h"
 +#include "scene/resources/texture.h"
 +
@@ -1635,21 +1634,6 @@ index 0000000..b367d24
 +}
 +#endif
 +
-+// Minus menu settings the renderer only reads at startup (the renderer is created right after the display server).
-+void DisplayServerSwitch::_apply_menu_render_settings() {
-+	Ref<ConfigFile> cfg;
-+	cfg.instantiate();
-+	if (cfg->load("sdmc:/switch/buckshot_roulette/nx_settings.cfg") != OK) {
-+		return;
-+	}
-+	// Lights per object (the GLES3 renderer keeps the brightest ones on each object, see pair_light_instances).
-+	int lights = cfg->get_value("nx", "lights_per_object", 0);
-+	if (lights >= 1 && lights <= 16) {
-+		ProjectSettings::get_singleton()->set_setting("rendering/limits/opengl/max_lights_per_object", lights);
-+		printf("[nx] lights per object: %d\n", lights);
-+	}
-+}
-+
 +DisplayServerSwitch::DisplayServerSwitch(const String &p_rendering_driver, WindowMode p_window_mode, VSyncMode p_vsync_mode, uint32_t p_flags, const Point2i *p_position, const Size2i &p_resolution, int p_screen, Error &r_error) {
 +	ds_singleton = this;
 +	r_error = OK;
@@ -1664,7 +1648,6 @@ index 0000000..b367d24
 +	appletSetFocusHandlingMode(AppletFocusHandlingMode_SuspendHomeSleepNotify);
 +
 +	rendering_driver = p_rendering_driver;
-+	_apply_menu_render_settings();
 +	bool ok = false;
 +#ifdef GLES3_ENABLED
 +	if (p_rendering_driver == "opengl3" && _init_egl()) {
@@ -2072,10 +2055,10 @@ index 0000000..b367d24
 +bool DisplayServerSwitch::can_any_window_draw() const { return true; }
 diff --git a/platform/switch/display_server_switch.h b/platform/switch/display_server_switch.h
 new file mode 100644
-index 0000000..5917431
+index 0000000..8e606a4
 --- /dev/null
 +++ b/platform/switch/display_server_switch.h
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,129 @@
 +#ifndef DISPLAY_SERVER_SWITCH_H
 +#define DISPLAY_SERVER_SWITCH_H
 +
@@ -2127,7 +2110,6 @@ index 0000000..5917431
 +	void _mouse_button(MouseButton p_button, bool p_pressed);
 +
 +	bool _init_egl();
-+	void _apply_menu_render_settings();
 +	void _poll_joypad();
 +	void _poll_touch();
 +	void _send_window_event(WindowEvent p_event);
@@ -9271,10 +9253,10 @@ index 0000000..14ae6b7
 +} // extern "C"
 diff --git a/platform/switch/godot_switch.cpp b/platform/switch/godot_switch.cpp
 new file mode 100644
-index 0000000..148725d
+index 0000000..e0f4217
 --- /dev/null
 +++ b/platform/switch/godot_switch.cpp
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,124 @@
 +#include "os_switch.h"
 +
 +#include "main/main.h"
@@ -9358,32 +9340,6 @@ index 0000000..148725d
 +		}
 +		fclose(ef);
 +	}
-+	// Test aid for runs one after another without the SD card: each start takes the first line of nx_env_next.txt
-+	// (NAME=VALUE) and removes it, so e.g. three starts test three compiler settings.
-+	if (FILE *nf = fopen("sdmc:/switch/buckshot_roulette/nx_env_next.txt", "r")) {
-+		std::string first, rest;
-+		char line[256];
-+		while (fgets(line, sizeof(line), nf)) {
-+			if (first.empty() && line[0] != '#' && line[0] != '\n' && line[0] != '\r') {
-+				first = line;
-+			} else {
-+				rest += line;
-+			}
-+		}
-+		fclose(nf);
-+		if (rest.find('=') == std::string::npos) {
-+			remove("sdmc:/switch/buckshot_roulette/nx_env_next.txt");
-+		} else if (FILE *wf = fopen("sdmc:/switch/buckshot_roulette/nx_env_next.txt", "w")) {
-+			fputs(rest.c_str(), wf);
-+			fclose(wf);
-+		}
-+		first.erase(first.find_last_not_of("\r\n") + 1);
-+		const size_t eq = first.find('=');
-+		if (eq != std::string::npos) {
-+			setenv(first.substr(0, eq).c_str(), first.substr(eq + 1).c_str(), 1);
-+			printf("[nx] env (this start) %s\n", first.c_str());
-+		}
-+	}
 +	OS_Switch os(argv0);
 +	printf("[nx] OS created\n");
 +
@@ -9455,10 +9411,10 @@ index 0000000..4f38124
 +#endif
 diff --git a/platform/switch/nx_saltynx.cpp b/platform/switch/nx_saltynx.cpp
 new file mode 100644
-index 0000000..ae31463
+index 0000000..1d599c7
 --- /dev/null
 +++ b/platform/switch/nx_saltynx.cpp
-@@ -0,0 +1,307 @@
+@@ -0,0 +1,290 @@
 +/**************************************************************************/
 +/*  nx_saltynx.cpp                                                        */
 +/**************************************************************************/
@@ -9747,24 +9703,7 @@ index 0000000..ae31463
 +	}
 +	block->magic = MAGIC; // SaltyNX clears the page (but its first word) when it sees a new application start
 +	block->frame_number = ++frame_number;
-+	// Status Monitor clears pluginActive to check that the game is still running: count how often it does (diagnostics).
-+	static uint32_t sm_checks = 0, last_logged_checks = UINT32_MAX;
-+	if (!block->plugin_active) {
-+		sm_checks++;
-+	}
-+	block->plugin_active = true;
-+	if (frame_number % 600 == 0 && sm_checks != last_logged_checks) {
-+		last_logged_checks = sm_checks;
-+		uint8_t *page = reinterpret_cast<uint8_t *>(block) - ((uintptr_t)block & (SHMEM_SIZE - 1));
-+		int magics = 0;
-+		for (size_t off = 0; off + 4 <= SHMEM_SIZE; off += 4) {
-+			if (*reinterpret_cast<uint32_t *>(page + off) == MAGIC) {
-+				magics++;
-+			}
-+		}
-+		printf("[nx saltynx] Status Monitor checked the block %u times so far; blocks with the magic in the page: %d; fps %u avg %.1f\n",
-+				sm_checks, magics, block->fps, block->fps_avg);
-+	}
++	block->plugin_active = true; // Status Monitor clears it to check that the game is still running
 +}
 diff --git a/platform/switch/nx_saltynx.h b/platform/switch/nx_saltynx.h
 new file mode 100644
