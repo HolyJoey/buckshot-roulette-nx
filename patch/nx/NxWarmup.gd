@@ -18,6 +18,8 @@ var vp: SubViewport
 var world_root: Node3D
 var cam: Camera3D
 var light: OmniLight3D
+var dir_light: DirectionalLight3D # the multiplayer passes (see MP_PASSES)
+var spot: SpotLight3D
 var canvas_root: Node2D
 var lbl: Label
 var bar: ProgressBar
@@ -36,6 +38,18 @@ var unlit_copies := {} # smoke material instance id -> its unshaded copy (see _w
 var canvas_mats: Array = [] # ShaderMaterial for CanvasItems
 var particles: Array = [] # [process material, draw pass mesh, material_override or null]
 var envs: Array = [] # Environment, one per distinct shader-relevant setup (fog, sky)
+# The multiplayer scene has a directional light (the moon, for the outside only) and a spot light, which single player
+# never uses: the scene shader has variants per light type (directional / omni / spot each on or off), so surfaces
+# compiled in the match (about 30 at the start, more when a player was shot). Everything the multiplayer scenes draw gets
+# extra passes with the match's environment and these light setups ([omni, spot]; the directional is on, with the
+# moon's cull mask, and each surface keeps its layers from the scene: the renderer then picks the variants the match
+# uses). Setups a surface already had in the passes before cost no compile.
+const MP_PASSES := [[false, false], [true, false], [false, true], [true, true]]
+var mp_surfaces: Array = [] # [mesh, surface, material, skin, layers]
+var mp_env: Environment = null
+var mp_dir_mask := 0xFFFFFFFF # the match's directional light's cull mask
+var mp_pass := 0
+var collecting_mp := false # the second walk: multiplayer scenes only, into mp_surfaces
 var env_idx := 0
 var env_node: WorldEnvironment
 var seen := {}
@@ -54,7 +68,7 @@ static func key(lights_per_object: int, low_lighting: bool) -> String:
 	# (a shader constant) and low lighting (another material variant).
 	var exe := OS.get_executable_path()
 	# "v1": bump only when the set of warmed shaders changes.
-	var key := "v5|%s|%d|%d|%d|%s" % [Engine.get_version_info().string, FileAccess.get_modified_time(exe), lights_per_object, int(low_lighting), exe.get_file()]
+	var key := "v6|%s|%d|%d|%d|%s" % [Engine.get_version_info().string, FileAccess.get_modified_time(exe), lights_per_object, int(low_lighting), exe.get_file()]
 	# deko3d build: its GL version names the shader binary version and compiler options (compiled shaders from another
 	# combination are not reused, so the warm-up has to run again)
 	if RenderingServer.get_video_adapter_name().contains("deko3d"):
@@ -86,6 +100,35 @@ func _collect():
 		if ResourceLoader.exists(SCENES[i]):
 			scenes[SCENES[i]] = load(SCENES[i])
 			_walk_value(scenes[SCENES[i]], 0)
+	# Again for the multiplayer scenes only, with a fresh "seen" (what single player shares with them was skipped the
+	# first time), into mp_surfaces. Scenes are already loaded: no SD card reads.
+	var seen_main := seen
+	seen = {}
+	collecting_mp = true
+	for path in SCENES:
+		if path.begins_with("res://multiplayer/") and scenes.has(path):
+			_walk_value(scenes[path], 0)
+	collecting_mp = false
+	seen = seen_main
+	var mps: PackedScene = scenes.get("res://multiplayer/scenes/mp_main.tscn")
+	if mps:
+		var st := mps.get_state()
+		for i in st.get_node_count():
+			if st.get_node_type(i) == "WorldEnvironment":
+				for p in st.get_node_property_count(i):
+					if st.get_node_property_name(i, p) == "environment" and st.get_node_property_value(i, p) is Environment:
+						mp_env = st.get_node_property_value(i, p)
+			elif st.get_node_type(i) == "DirectionalLight3D":
+				var vis := true
+				var mask := 0xFFFFFFFF
+				for p in st.get_node_property_count(i):
+					match String(st.get_node_property_name(i, p)):
+						"visible": vis = bool(st.get_node_property_value(i, p))
+						"light_cull_mask": mask = int(st.get_node_property_value(i, p))
+				if vis:
+					mp_dir_mask = mask
+	if mp_env == null:
+		mp_surfaces.clear()
 	# The merged screen filter (NxCompat) replaces the game's vignette shader in play: warm that one up too.
 	var compat = get_node_or_null("/root/NxMenu/NxCompat")
 	if compat and compat.merge_filters:
@@ -93,7 +136,7 @@ func _collect():
 		sm.shader = compat._merged()
 		sm.set_shader_parameter("nx_posterize", 1.0)
 		canvas_mats.append(sm)
-	print("[nx warmup] %d surfaces (%d in SubViewports), %d canvas shaders, %d particle systems, %d environments in %d ms" % [surfaces.size(), sv_surfaces.size(), canvas_mats.size(), particles.size(), envs.size(), Time.get_ticks_msec() - t0])
+	print("[nx warmup] %d surfaces (%d in SubViewports, %d in multiplayer), %d canvas shaders, %d particle systems, %d environments in %d ms" % [surfaces.size(), sv_surfaces.size(), mp_surfaces.size(), canvas_mats.size(), particles.size(), envs.size(), Time.get_ticks_msec() - t0])
 
 func _walk_scene(ps: PackedScene, depth: int):
 	var st := ps.get_state()
@@ -120,14 +163,14 @@ func _walk_node(st: SceneState, i: int, depth: int):
 	if String(st.get_node_type(i)) in ["Label3D", "Sprite3D"]:
 		_add_sprite(st, i)
 	var node := {"mesh": null, "skin": null, "material_override": null, "process_material": null,
-		"surface_overrides": {}, "draw_passes": []}
+		"surface_overrides": {}, "draw_passes": [], "layers": 1}
 	for p in st.get_node_property_count(i):
 		_walk_property(node, st.get_node_property_name(i, p), st.get_node_property_value(i, p), depth)
 	var mesh = node.mesh
 	if mesh is Mesh:
 		for s in mesh.get_surface_count():
 			var m: Material = node.material_override if node.material_override else node.surface_overrides.get(s, mesh.surface_get_material(s))
-			_add_surface(mesh, s, m, node.skin if node.skin is Skin else null)
+			_add_surface(mesh, s, m, node.skin if node.skin is Skin else null, int(node.layers))
 			# NxCompat fades objects (blood splatter, the shot texts) by switching their StandardMaterial3D override to
 			# alpha blending in play: another shader, compiled mid-game unless it is warmed here too.
 			var mo = node.material_override
@@ -137,8 +180,8 @@ func _walk_node(st: SceneState, i: int, depth: int):
 					fm = mo.duplicate()
 					fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 					fade_copies[mo.get_instance_id()] = fm
-				_add_surface(mesh, s, fm, node.skin if node.skin is Skin else null)
-	if node.process_material:
+				_add_surface(mesh, s, fm, node.skin if node.skin is Skin else null, int(node.layers))
+	if node.process_material and !collecting_mp:
 		for pm in node.draw_passes:
 			particles.append([node.process_material, pm, node.material_override])
 			# NxCompat draws the shotgun's smoke unshaded in play (NxCompat._unlit_smoke), another shader: warm that
@@ -159,8 +202,11 @@ const SPRITE_PROPS := ["shaded", "double_sided", "no_depth_test", "fixed_size", 
 func _add_sprite(st: SceneState, i: int):
 	var t := String(st.get_node_type(i))
 	var props := {}
+	var layers := 1
 	for p in st.get_node_property_count(i):
 		var pn := String(st.get_node_property_name(i, p))
+		if pn == "layers":
+			layers = int(st.get_node_property_value(i, p))
 		if pn in SPRITE_PROPS:
 			props[pn] = st.get_node_property_value(i, p)
 	if t == "Sprite3D" and !(props.get("texture") is Texture2D):
@@ -172,6 +218,12 @@ func _add_sprite(st: SceneState, i: int):
 	var k := t
 	for pn in keys:
 		k += "|%s=%s" % [pn, str(shape[pn])]
+	if collecting_mp:
+		k += ":%d" % layers
+		if !seen.has(k):
+			seen[k] = true
+			mp_surfaces.append([t, 0, props, null, layers])
+		return
 	if !seen.has(k):
 		seen[k] = true
 		surfaces.append([t, 0, props, null])
@@ -202,7 +254,7 @@ func _unlit_copy(m) -> Material:
 	return c
 
 func _walk_property(node: Dictionary, pname: String, v, depth: int):
-	if pname in ["mesh", "skin", "material_override", "process_material"]:
+	if pname in ["mesh", "skin", "material_override", "process_material", "layers"]:
 		node[pname] = v
 	elif pname.begins_with("surface_material_override/"):
 		node.surface_overrides[int(pname.get_slice("/", 1))] = v
@@ -210,10 +262,10 @@ func _walk_property(node: Dictionary, pname: String, v, depth: int):
 		node.draw_passes.append(v)
 		_walk_value(v, depth + 1) # its surfaces as ordinary meshes too
 	elif pname == "material" and v is ShaderMaterial:
-		if !_seen(v):
+		if !_seen(v) and !collecting_mp:
 			canvas_mats.append(v) # CanvasItem material (3D nodes use material_override)
 	elif pname == "environment" and v is Environment:
-		if !_seen(v):
+		if !_seen(v) and !collecting_mp:
 			_add_env(v)
 	else:
 		_walk_value(v, depth + 1)
@@ -233,8 +285,14 @@ func _seen(o: Object) -> bool:
 	seen[id] = true
 	return false
 
-func _add_surface(mesh: Mesh, s: int, m: Material, skin: Skin = null):
+func _add_surface(mesh: Mesh, s: int, m: Material, skin: Skin = null, layers: int = 1):
 	var k := "%d:%d:%d:%d" % [mesh.get_instance_id(), s, m.get_instance_id() if m else 0, int(skin != null)]
+	if collecting_mp:
+		k += ":%d" % layers
+		if !seen.has(k):
+			seen[k] = true
+			mp_surfaces.append([mesh, s, m, skin, layers])
+		return
 	if !seen.has(k):
 		seen[k] = true
 		surfaces.append([mesh, s, m, skin])
@@ -285,12 +343,22 @@ func _build_world():
 	light.position = Vector3(0, 1, 3)
 	light.omni_range = 20.0
 	world_root.add_child(light)
+	dir_light = DirectionalLight3D.new()
+	dir_light.rotation_degrees = Vector3(-45, 20, 0)
+	dir_light.visible = false
+	world_root.add_child(dir_light)
+	spot = SpotLight3D.new()
+	spot.position = Vector3(0, 0, 3)
+	spot.spot_angle = 70.0 # covers the whole grid
+	spot.spot_range = 20.0
+	spot.visible = false
+	world_root.add_child(spot)
 	canvas_root = Node2D.new()
 	vp.add_child(canvas_root)
 
 func _clear_batch():
 	for c in world_root.get_children():
-		if c != cam and c != light and !(c is WorldEnvironment):
+		if c != cam and c != light and c != dir_light and c != spot and !(c is WorldEnvironment):
 			c.queue_free()
 	for c in canvas_root.get_children():
 		c.queue_free()
@@ -305,9 +373,14 @@ func _draw_surfaces(from: int, to: int):
 	for i in range(from, to):
 		var e = cur[i]
 		if e[0] is String:
-			_place(_make_sprite(e), i - from)
+			var sp := _make_sprite(e)
+			if e.size() > 4:
+				sp.layers = e[4]
+			_place(sp, i - from)
 			continue
 		var mi := MeshInstance3D.new()
+		if e.size() > 4:
+			mi.layers = e[4]
 		mi.mesh = e[0]
 		var aabb: AABB = e[0].get_aabb()
 		var sc: float = 0.5 / max(aabb.get_longest_axis_size(), 0.001)
@@ -364,7 +437,7 @@ func _draw_canvas(from: int, to: int):
 		r.material = canvas_mats[i]
 		bbc.add_child(r)
 
-enum Stage { IDLE, NEXT_ENV, LIT, UNLIT, PARTICLES, CANVAS, DONE }
+enum Stage { IDLE, NEXT_ENV, LIT, UNLIT, MP, PARTICLES, CANVAS, DONE }
 
 func _process(_delta):
 	if stage == Stage.IDLE:
@@ -378,6 +451,8 @@ func _process(_delta):
 			_next_env()
 		Stage.LIT, Stage.UNLIT:
 			done = _surface_batch()
+		Stage.MP:
+			done = _mp_batch()
 		Stage.PARTICLES:
 			done = _particle_batch()
 		Stage.CANVAS:
@@ -394,7 +469,13 @@ func _process(_delta):
 
 # Per environment setup (fog/sky variants of the scene shader) every surface is drawn with and without the light.
 func _total() -> int:
-	return surfaces.size() * max(envs.size(), 1) * 2 + sv_surfaces.size() * 2 + particles.size() + canvas_mats.size()
+	return _base_total() + particles.size() + _mp_total() + canvas_mats.size()
+
+func _mp_total() -> int:
+	return 0 if mp_surfaces.is_empty() else mp_surfaces.size() * MP_PASSES.size() + particles.size()
+
+func _base_total() -> int:
+	return surfaces.size() * max(envs.size(), 1) * 2 + sv_surfaces.size() * 2
 
 func _next_env():
 	if env_node:
@@ -435,6 +516,50 @@ func _surface_batch() -> int:
 		stage = Stage.PARTICLES
 	return done
 
+func _start_mp():
+	idx = 0
+	mp_pass = 0
+	if mp_surfaces.is_empty():
+		stage = Stage.CANVAS
+		return
+	if env_node:
+		env_node.queue_free()
+	env_node = WorldEnvironment.new()
+	env_node.environment = mp_env
+	world_root.add_child(env_node)
+	cur = mp_surfaces
+	sv_pass = false
+	stage = Stage.MP
+
+func _mp_batch() -> int:
+	if mp_pass >= MP_PASSES.size():
+		dir_light.visible = true
+		dir_light.light_cull_mask = mp_dir_mask
+		light.visible = true
+		spot.visible = true
+		_clear_batch()
+		var pto: int = min(idx + PER_FRAME, particles.size())
+		_draw_particles(idx, pto)
+		idx = pto
+		if idx >= particles.size():
+			idx = 0
+			stage = Stage.CANVAS
+		return _base_total() + particles.size() + mp_surfaces.size() * MP_PASSES.size() + idx
+	dir_light.visible = true
+	dir_light.light_cull_mask = mp_dir_mask
+	light.visible = MP_PASSES[mp_pass][0]
+	spot.visible = MP_PASSES[mp_pass][1]
+	_clear_batch()
+	var to: int = min(idx + PER_FRAME, mp_surfaces.size())
+	_draw_surfaces(idx, to)
+	idx = to
+	var done: int = _base_total() + particles.size() + mp_pass * mp_surfaces.size() + idx
+	if idx >= mp_surfaces.size():
+		idx = 0
+		mp_pass += 1
+		# after the last pass: the particles once more, in the match's light (a player's death compiled one mid-game)
+	return done
+
 func _particle_batch() -> int:
 	light.visible = true # particles in the game are lit too
 	_clear_batch()
@@ -442,10 +567,9 @@ func _particle_batch() -> int:
 	_draw_particles(idx, to)
 	idx = to
 	if idx >= particles.size():
-		stage = Stage.CANVAS
-		idx = 0
-		return surfaces.size() * max(envs.size(), 1) * 2 + sv_surfaces.size() * 2 + particles.size()
-	return surfaces.size() * max(envs.size(), 1) * 2 + sv_surfaces.size() * 2 + idx
+		_start_mp()
+		return _base_total() + particles.size()
+	return _base_total() + idx
 
 func _canvas_batch() -> int:
 	_clear_batch()

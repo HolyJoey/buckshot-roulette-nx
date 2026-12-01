@@ -36,10 +36,10 @@ index d66e5f5..1e769b9 100644
  	GLES3::RenderTarget *rt = GLES3::TextureStorage::get_singleton()->get_render_target(p_render_target);
  
 diff --git a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_scene_gles3.cpp
-index e6e7dd6..5d0bdb2 100644
+index e6e7dd6..0803adc 100644
 --- a/drivers/gles3/rasterizer_scene_gles3.cpp
 +++ b/drivers/gles3/rasterizer_scene_gles3.cpp
-@@ -64,35 +64,142 @@ uint32_t RasterizerSceneGLES3::geometry_instance_get_pair_mask() {
+@@ -64,35 +64,156 @@ uint32_t RasterizerSceneGLES3::geometry_instance_get_pair_mask() {
  	return (1 << RS::INSTANCE_LIGHT);
  }
  
@@ -80,6 +80,13 @@ index e6e7dd6..5d0bdb2 100644
 +	omni_light_falloff.clear();
 +	spot_light_falloff.clear();
 +	for (uint32_t i = 0; i < p_light_instance_count; i++) {
++		// Godot 4.1 pairs an object that was added or moved with every light around it, without the light's cull mask
++		// (only a light that moves checks it): the multiplayer club's two blue lamps (energy 114, meant for the club
++		// upstairs) lit the shells and the shotgun on the table. Later versions check it here too.
++		GLES3::LightInstance *nx_li = ls->get_light_instance(p_light_instances[i]);
++		if (nx_li && !(ls->light_get_cull_mask(nx_li->light) & layer_mask)) {
++			continue;
++		}
 +		RS::LightType type = ls->light_instance_get_type(p_light_instances[i]);
 +		if (type == RS::LIGHT_OMNI) {
 +			omni_light_candidates.push_back(p_light_instances[i]);
@@ -120,9 +127,16 @@ index e6e7dd6..5d0bdb2 100644
 +static int nx_anisotropy = -1;
 +
 +// Godot 4.1's Compatibility renderer draws no shadows, so a lamp that casts shadows in Forward+ lights everything around
-+// it here: the scene comes out brighter. Such lamps are dimmed by this factor to match Forward+'s overall brightness
-+// (0.4 measured against Forward+: the table, where most of the game happens, and the corridor).
-+static float nx_shadow_light_scale = 0.4f;
++// it here. Such lamps are dimmed by this factor to match Forward+'s brightness: 0.95, measured against Forward+ at both
++// tables, the bathroom and the club walkway (with light cull masks applied, see pair_light_instances; without them,
++// stray lamps lit the rooms too and it took 0.4 to 0.9 per room).
++static float nx_shadow_light_scale = 0.95f;
++
++// Godot 4.1's Compatibility renderer ignores a directional light's cull mask: the multiplayer table's moon (blue, energy
++// 6, meant for the outside only: layers 8 and 21-32) lit the room and the shells too, which came out bright blue. Here
++// an object whose layers share none with the directional lights' masks is drawn without directional light (all of them
++// together: the game's scenes use one at a time).
++static uint32_t nx_directional_mask = 0xFFFFFFFF;
 +
 +static void _nx_poll_settings(GLES3::Config *p_config) {
 +	static const StringName s_shadow_scale = "nx/shadow_light_scale";
@@ -131,7 +145,7 @@ index e6e7dd6..5d0bdb2 100644
 +	static const StringName s_aniso = "nx/anisotropy";
 +	// has_setting first: get_setting_with_override prints a warning for a missing setting (every frame here).
 +	ProjectSettings *ps = ProjectSettings::get_singleton();
-+	nx_shadow_light_scale = ps->has_setting(s_shadow_scale) ? CLAMP(float(ps->get_setting_with_override(s_shadow_scale)), 0.0f, 1.0f) : 0.4f;
++	nx_shadow_light_scale = ps->has_setting(s_shadow_scale) ? CLAMP(float(ps->get_setting_with_override(s_shadow_scale)), 0.0f, 1.0f) : 0.95f;
 +	nx_light_threshold = ps->has_setting(s_threshold) ? CLAMP(float(ps->get_setting_with_override(s_threshold)), 0.0f, 1.0f) : 0.0f;
 +	if (ps->has_setting(s_prepass)) {
 +		p_config->use_depth_prepass = bool(ps->get_setting_with_override(s_prepass));
@@ -183,16 +197,16 @@ index e6e7dd6..5d0bdb2 100644
 +			if (score[order[j]] > score[order[best]]) {
 +				best = j;
 +			}
- 		}
++		}
 +		SWAP(order[i], order[best]);
- 	}
++	}
 +	uint32_t used = keep;
 +	if (nx_light_threshold > 0.0f && used > 1) {
 +		const float cut = score[order[0]] * nx_light_threshold;
 +		while (used > 1 && score[order[used - 1]] < cut) {
 +			used--;
-+		}
-+	}
+ 		}
+ 	}
 +	for (uint32_t i = 0; i < used; i++) {
 +		r_lights.push_back(p_candidates[order[i]]);
 +	}
@@ -203,7 +217,7 @@ index e6e7dd6..5d0bdb2 100644
  void RasterizerSceneGLES3::geometry_instance_free(RenderGeometryInstance *p_geometry_instance) {
  	GeometryInstanceGLES3 *ginstance = static_cast<GeometryInstanceGLES3 *>(p_geometry_instance);
  	ERR_FAIL_COND(!ginstance);
-@@ -1221,6 +1328,9 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
+@@ -1221,6 +1342,9 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
  		// This has to be done after _setup_lights was called this frame
  		// TODO, check shadow status of lights here, if using shadows, skip here and add below
  		if (p_pass_mode == PASS_MODE_COLOR) {
@@ -213,21 +227,33 @@ index e6e7dd6..5d0bdb2 100644
  			if (inst->omni_light_count) {
  				inst->omni_light_gl_cache.resize(inst->omni_light_count);
  				for (uint32_t j = 0; j < inst->omni_light_count; j++) {
-@@ -1679,6 +1789,13 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
+@@ -1495,6 +1619,7 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
+ 	const PagedArray<RID> &lights = *p_render_data->lights;
+ 
+ 	r_directional_light_count = 0;
++	nx_directional_mask = 0;
+ 	r_omni_light_count = 0;
+ 	r_spot_light_count = 0;
+ 
+@@ -1550,6 +1675,7 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
+ 
+ 				light_data.specular = light_storage->light_get_param(base, RS::LIGHT_PARAM_SPECULAR);
+ 
++				nx_directional_mask |= light_storage->light_get_cull_mask(base);
+ 				r_directional_light_count++;
+ 			} break;
+ 			case RS::LIGHT_OMNI: {
+@@ -1679,6 +1805,9 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
  		if (p_render_data->camera_attributes.is_valid()) {
  			energy *= RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
  		}
 +		if (light_storage->light_has_shadow(base)) {
-+			// No shadows here: see nx_shadow_light_scale. A lamp can carry its own factor in its indirect energy, which
-+			// this renderer does not use otherwise (the port's NxCompat.gd sets it per room: how much the lamp's shadows
-+			// darken the room in Forward+).
-+			const float own = light_storage->light_get_param(base, RS::LIGHT_PARAM_INDIRECT_ENERGY);
-+			energy *= own != 1.0f ? own : nx_shadow_light_scale;
++			energy *= nx_shadow_light_scale; // no shadows here: see nx_shadow_light_scale
 +		}
  
  		light_data.color[0] = linear_col.r * energy;
  		light_data.color[1] = linear_col.g * energy;
-@@ -1715,10 +1832,208 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
+@@ -1715,10 +1844,208 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
  	glBindBuffer(GL_UNIFORM_BUFFER, 0);
  }
  
@@ -436,7 +462,7 @@ index e6e7dd6..5d0bdb2 100644
  
  	Ref<RenderSceneBuffersGLES3> rb;
  	if (p_render_buffers.is_valid()) {
-@@ -1798,6 +2113,13 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1798,6 +2125,13 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  	Size2i screen_size;
  	screen_size.x = rb->width;
  	screen_size.y = rb->height;
@@ -450,7 +476,7 @@ index e6e7dd6..5d0bdb2 100644
  
  	bool use_wireframe = get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_WIREFRAME;
  
-@@ -1806,7 +2128,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1806,7 +2140,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  		tonemap_ubo.exposure = environment_get_exposure(render_data.environment);
  		tonemap_ubo.white = environment_get_white(render_data.environment);
  		tonemap_ubo.tonemapper = int32_t(environment_get_tone_mapper(render_data.environment));
@@ -465,7 +491,7 @@ index e6e7dd6..5d0bdb2 100644
  
  	if (scene_state.tonemap_buffer == 0) {
  		// Only create if using 3D
-@@ -1916,8 +2245,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1916,8 +2257,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  		}
  	}
  
@@ -482,7 +508,7 @@ index e6e7dd6..5d0bdb2 100644
  
  	glCullFace(GL_BACK);
  	glEnable(GL_CULL_FACE);
-@@ -1980,7 +2315,21 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -1980,7 +2327,21 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  	}
  
  	if (!keep_color) {
@@ -505,7 +531,7 @@ index e6e7dd6..5d0bdb2 100644
  	}
  	RENDER_TIMESTAMP("Render Opaque Pass");
  	uint64_t spec_constant_base_flags = 0;
-@@ -2018,24 +2367,24 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -2018,24 +2379,24 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  
  	if (scene_state.used_screen_texture || scene_state.used_depth_texture) {
  		texture_storage->copy_scene_to_backbuffer(rt, scene_state.used_screen_texture, scene_state.used_depth_texture);
@@ -535,7 +561,7 @@ index e6e7dd6..5d0bdb2 100644
  	}
  
  	RENDER_TIMESTAMP("Render 3D Transparent Pass");
-@@ -2051,6 +2400,77 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
+@@ -2051,6 +2412,77 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
  		glFrontFace(GL_CCW);
  	}
  
@@ -613,7 +639,18 @@ index e6e7dd6..5d0bdb2 100644
  	if (rb.is_valid()) {
  		_render_buffers_debug_draw(rb, p_shadow_atlas, p_occluder_debug_tex);
  	}
-@@ -2660,6 +3080,11 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
+@@ -2311,6 +2743,10 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
+ 
+ 		uint64_t spec_constants = base_spec_constants;
+ 
++		if ((inst->layer_mask & nx_directional_mask) == 0) {
++			spec_constants |= SceneShaderGLES3::DISABLE_LIGHT_DIRECTIONAL; // see nx_directional_mask
++		}
++
+ 		if (inst->omni_light_count == 0) {
+ 			spec_constants |= SceneShaderGLES3::DISABLE_LIGHT_OMNI;
+ 		}
+@@ -2660,6 +3096,11 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
  		global_defines += "\n#define MAX_LIGHT_DATA_STRUCTS " + itos(config->max_renderable_lights) + "\n";
  		global_defines += "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(MAX_DIRECTIONAL_LIGHTS) + "\n";
  		global_defines += "\n#define MAX_FORWARD_LIGHTS uint(" + itos(config->max_lights_per_object) + ")\n";
@@ -9253,15 +9290,16 @@ index 0000000..14ae6b7
 +} // extern "C"
 diff --git a/platform/switch/godot_switch.cpp b/platform/switch/godot_switch.cpp
 new file mode 100644
-index 0000000..e0f4217
+index 0000000..4c5d8d0
 --- /dev/null
 +++ b/platform/switch/godot_switch.cpp
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,150 @@
 +#include "os_switch.h"
 +
 +#include "main/main.h"
 +#include "core/io/file_access.h"
 +#include "core/io/file_access_pack.h"
++#include "core/config/project_settings.h"
 +
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -9374,6 +9412,31 @@ index 0000000..e0f4217
 +			bool ok = PackedData::get_singleton() && PackedData::get_singleton()->add_pack(patch, true, 0) == OK;
 +			printf("[nx] patch pack %s: %s\n", patch.utf8().get_data(), ok ? "loaded" : "FAILED");
 +		}
++	}
++	{
++		// The Switch user's profile nickname, for the multiplayer name (SteamStub.gd reads nx/profile_name): the user
++		// the game was started with, else the last one who opened an application. Empty when neither can be read.
++		String nick;
++		if (R_SUCCEEDED(accountInitialize(AccountServiceType_Application))) {
++			AccountUid uid = {};
++			Result r = accountGetPreselectedUser(&uid);
++			if (R_FAILED(r) || !accountUidIsValid(&uid)) {
++				r = accountGetLastOpenedUser(&uid);
++			}
++			AccountProfile prof;
++			if (R_SUCCEEDED(r) && accountUidIsValid(&uid) && R_SUCCEEDED(accountGetProfile(&prof, uid))) {
++				AccountProfileBase base = {};
++				if (R_SUCCEEDED(accountProfileGet(&prof, nullptr, &base))) {
++					char name[sizeof(base.nickname) + 1] = {};
++					memcpy(name, base.nickname, sizeof(base.nickname));
++					nick = String::utf8(name).strip_edges();
++				}
++				accountProfileClose(&prof);
++			}
++			accountExit();
++		}
++		ProjectSettings::get_singleton()->set_setting("nx/profile_name", nick);
++		printf("[nx] profile name %s\n", nick.is_empty() ? "not available" : "read");
 +	}
 +	if (Main::start()) {
 +		os.run();

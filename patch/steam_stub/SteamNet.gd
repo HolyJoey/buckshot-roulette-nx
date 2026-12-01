@@ -158,9 +158,12 @@ func close() -> void:
 var bcast_cache: Array = []
 var bcast_cache_ms := -100000
 
+var addr_us := 0 # time spent listing the local addresses (diagnostics in poll())
+
 func _broadcast_addresses() -> Array:
 	var now := Time.get_ticks_msec()
 	if now - bcast_cache_ms > 10000:
+		var ta := Time.get_ticks_usec()
 		bcast_cache_ms = now
 		bcast_cache = ["255.255.255.255"]
 		for a in IP.get_local_addresses():
@@ -169,6 +172,7 @@ func _broadcast_addresses() -> Array:
 				var d := "%s.%s.%s.255" % [p[0], p[1], p[2]]
 				if not d in bcast_cache:
 					bcast_cache.append(d)
+		addr_us += Time.get_ticks_usec() - ta
 	return bcast_cache
 
 func _beacon() -> PackedByteArray:
@@ -434,10 +438,17 @@ func _members_payload() -> PackedByteArray:
 
 # ---------------------------------------------------------------- per frame
 
+# Diagnostics: a poll() slower than this is logged with the time of each step (the lobby on a Switch stalled for
+# 300-1500 ms per frame while the match scene loaded in the background).
+const SLOW_POLL_US := 30000
+var last_slow_log_ms := 0
+
 func poll() -> void:
 	if not bound:
 		return
 	var now := Time.get_ticks_msec()
+	var t0 := Time.get_ticks_usec()
+	addr_us = 0
 	while udp.get_available_packet_count() > 0:
 		var pkt := udp.get_packet()
 		var ip := udp.get_packet_ip()
@@ -449,6 +460,7 @@ func poll() -> void:
 			continue
 		_on_packet(pkt[5], pkt.decode_s64(6), pkt.slice(14), ip, port)
 
+	var t_recv := Time.get_ticks_usec()
 	# local network: lobby announcements in, ours out
 	while lan_bound and lan.get_available_packet_count() > 0:
 		var pkt := lan.get_packet()
@@ -459,6 +471,7 @@ func poll() -> void:
 			_answer_discover(pkt.decode_s64(6), lan.get_packet_port(), ip)
 		elif pkt[5] == T_BEACON:
 			_on_beacon(pkt.decode_s64(6), pkt.slice(14), ip)
+	var t_lan := Time.get_ticks_usec()
 	if is_host and lobby_code != 0 and now - last_beacon_ms >= BEACON_MS:
 		last_beacon_ms = now
 		var b := _beacon()
@@ -470,15 +483,18 @@ func poll() -> void:
 			if err != OK and not beacon_error_logged:
 				beacon_error_logged = true
 				print("[nx mp] lobby announcement to %s failed (error %d); searching players still find us by asking" % [dest, err])
+	var t_beacon := Time.get_ticks_usec()
 	if not is_host and now < discover_until_ms and now - last_discover_ms >= 1000:
 		last_discover_ms = now
 		var q := _header(T_DISCOVER)
 		for dest in _broadcast_addresses():
 			udp.set_dest_address(dest, LAN_PORT)
 			udp.put_packet(q)
+	var t_disc := Time.get_ticks_usec()
 	_stun_poll()
 	if not stun_done and stun_tries < 3 and now - stun_sent_ms > 3000 and stun_lookups.is_empty():
 		_stun()
+	var t_stun := Time.get_ticks_usec()
 	var knock := now - last_knock_ms >= 250
 	if knock:
 		last_knock_ms = now
@@ -496,6 +512,7 @@ func poll() -> void:
 			punch_targets.erase(t)
 		elif knock:
 			_send_raw(t.ip, t.port, T_PUNCH, PackedByteArray())
+	var t_join := Time.get_ticks_usec()
 	# resends, pings, timeouts
 	for id in peers.keys():
 		var p = peers[id]
@@ -510,6 +527,13 @@ func poll() -> void:
 			_send_raw(p.ip, p.port, T_PING, PackedByteArray())
 		if now - p.heard > TIMEOUT_MS:
 			_drop(id)
+	var t_end := Time.get_ticks_usec()
+	if t_end - t0 > SLOW_POLL_US and now - last_slow_log_ms > 250:
+		last_slow_log_ms = now
+		print("[nx net] slow update %.1f ms: receive %.1f, local network in %.1f, announce %.1f (address list %.1f), search %.1f, stun %.1f, join/punch %.1f, peers %.1f (%d)" % [
+				(t_end - t0) / 1000.0, (t_recv - t0) / 1000.0, (t_lan - t_recv) / 1000.0, (t_beacon - t_lan) / 1000.0,
+				addr_us / 1000.0, (t_disc - t_beacon) / 1000.0, (t_stun - t_disc) / 1000.0, (t_join - t_stun) / 1000.0,
+				(t_end - t_join) / 1000.0, peers.size()])
 
 # A host's lobby announcement (broadcast, or its answer to our search).
 func _on_beacon(sender: int, body: PackedByteArray, ip: String) -> void:

@@ -24,8 +24,7 @@ Switch build of Godot 4.1.1 that runs the game's own pack:
     messages split into datagram-sized pieces, the host as hub; lobby codes = the host's address as 18 digits);
   - `nx/NxMenu.gd`: the port menu (+); it loads the scripts below;
   - `nx/NxCursor.gd`: draws the game's cursor;
-  - `nx/NxCompat.gd`: renderer workarounds (per-object fade, dark lights, merged screen filters, per-room factors for
-    lamps that cast shadows on PC);
+  - `nx/NxCompat.gd`: renderer workarounds (per-object fade, dark lights, merged screen filters);
   - `nx/NxControls.gd`: the left stick works like the D-pad in the game's controller mode;
   - `nx/NxWarmup.gd`: the first-start shader warm-up;
   - `nx/NxPreload.gd`: background scene loading and the "Loading..." text;
@@ -85,6 +84,9 @@ calls over UDP:
   answer straight to the asking player, for networks that drop broadcasts to the announcement port.
 - Messages are reliable and ordered (resent every 200 ms), split into pieces of 1100 bytes; the host relays between
   players. A player silent for 90 s counts as gone (a Switch loading a scene does not answer for a while).
+- Player name: on the Switch, the nickname of the user the game was started with (the engine reads it at start,
+  `nx/profile_name`); "Player 1234" when it cannot be read. A name typed into `nx_multiplayer.cfg` by hand wins. PC
+  mod: the Steam name.
 - PC mod: `mods/pc_crossplay/nx_crossplay/NxCrossplay.gd` rewrites `Steam.` to `NxSteam.` in the game's multiplayer
   scripts at start-up (only in CROSSPLAY mode; the mode is stored in `nx_crossplay/settings.cfg` in the game's user
   folder) and adds the MULTIPLAYER: CROSSPLAY / STEAM line to the main menu. The release zip has no installer: the
@@ -106,9 +108,21 @@ opens, so open it after the game has started.
 
 On the first start, `nx/NxWarmup.gd` reads the game's scenes as data (no game code runs), collects every mesh surface,
 skinned mesh, particle system and screen shader, and draws them off screen: with and without a light, once per
-distinct environment setup (fog, sky), because the renderer compiles a separate variant for each. The compiled
+distinct environment setup (fog, sky), because the renderer compiles a separate variant for each. What the multiplayer
+scenes draw gets extra passes with the match's environment and its light types (directional with the moon's cull
+mask, omni, spot), each surface on its layers from the scene, so the variants the match uses are ready. The compiled
 programs stay in the shader cache (`userdata`). It runs again only when the engine binary, the shader compiler
 version or "low lighting quality" change (delete `userdata/shader_cache` to force it).
+
+## Renderer fixes
+
+Godot 4.1's Compatibility renderer, which the Switch renderer is built on, differs from Forward+ (what the game uses on
+PC) in ways the engine patch corrects:
+- Light cull masks: an object added or moved was lit by every lamp around it, whatever the lamp's cull mask, and
+  directional lights ignored their mask altogether. In the multiplayer match the outside moon and two strong blue
+  club lamps lit the table, the shells and the shotgun. The masks now apply in both cases.
+- No shadows: lamps that cast shadows on PC are dimmed to 0.95 of their energy, which matches Forward+ at both tables,
+  in the bathroom and on the club walkway (measured with the same views in both renderers).
 
 ## Scene loading
 

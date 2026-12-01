@@ -47,21 +47,6 @@ func _in_warmup(n: Node) -> bool:
 	var w = get_node_or_null("/root/NxMenu/NxWarmup")
 	return w != null and w.is_ancestor_of(n)
 
-# The renderer draws no shadows, so lamps that cast shadows on PC (Forward+) are dimmed to match its brightness. How much
-# a room's shadows darken it differs: the bathroom is open (little shadow), the table full of props (a lot). The factor
-# goes to the engine in the lamp's indirect energy, which the renderer does not use otherwise (rasterizer_scene_gles3.cpp);
-# lamps without an entry use the engine's default (0.4, measured at the table). Values measured against Forward+.
-const SHADOW_FACTORS := {
-	"light main door3 LS": 0.9, # bathroom
-	"light main door_CLUB LS": 0.5, # corridor and club
-	"light main door2_CLUB LS": 0.5,
-	"club light underside_CLUB US": 0.5,
-}
-
-func _set_shadow_factor(l: Light3D):
-	if SHADOW_FACTORS.has(String(l.name)):
-		l.light_indirect_energy = SHADOW_FACTORS[String(l.name)]
-
 # Full-screen layers that read the screen (the multiplayer lobby's VHS effects sit on a CanvasLayer, without a
 # BackBufferCopy): DEV > screen filters switches them too.
 func _reads_screen(m: ShaderMaterial) -> bool:
@@ -104,7 +89,6 @@ func _on_node_added(n: Node):
 	if n is Light3D and !n.has_meta("nx_light"):
 		n.set_meta("nx_light", true)
 		lights.append(n)
-		_set_shadow_factor(n)
 	if n.has_meta("nx_fade"):
 		return
 	if n is Label3D:

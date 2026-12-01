@@ -56,12 +56,17 @@ Up to 4 players, online through codes (no Steam account, no server) or on the sa
 2. Others: JOIN WITH PASTED ID and type that code.
 3. The host starts the match once everyone is in.
 
+> **Your code is your IP address.** Anyone who has it can read your public IP address (and from that your rough
+> location and internet provider). Only give it to people you trust, and don't post it in public chats or show it on
+> a stream. The codes from **Show my code** work the same way.
+
+On the Switch your name in the lobby is the nickname of the Switch user you started the game with.
+
 If someone cannot get in: they open **+ > ONLINE > Show my code**, the host enters that code under
 **+ > ONLINE > Host: let a player in with their code**, and they join again within a minute.
 
 The host's router is asked to open the port automatically (UPnP); otherwise both routers are opened by sending to
 each other (hole punching). Very strict or shared connections (some mobile and fibre providers) cannot connect.
-Note: a code contains the host's internet address, so only share it with people you play with.
 
 **If joining still doesn't work: forward a port by hand.** Only the host does this.
 1. In your router's settings, forward **UDP port 41950** to the host's Switch or PC. Give that device a fixed

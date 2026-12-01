@@ -86,6 +86,11 @@ func _init() -> void:
 		changed = true
 	if changed: # written once (first start), not on every start
 		cfg.save(path)
+	# On a Switch: the profile's nickname (read by the engine at start), unless the name in the file was changed by
+	# hand. Not stored, so a different user or a renamed profile shows up as such.
+	var profile := String(ProjectSettings.get_setting("nx/profile_name", "")).strip_edges()
+	if profile != "" and my_name == "Player %04d" % (my_id % 10000):
+		my_name = profile
 	net = load((get_script() as Script).resource_path.get_base_dir().path_join("SteamNet.gd")).new(my_id, my_name)
 	net.forced_port = forced_port
 	net.lobby_ready.connect(_on_lobby_ready)
