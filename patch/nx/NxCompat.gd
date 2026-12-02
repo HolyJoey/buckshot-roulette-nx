@@ -68,6 +68,8 @@ func _unlit_smoke(n: Node):
 	var c: Color = m.albedo_color
 	m.albedo_color = Color(c.r * SMOKE_TINT.r, c.g * SMOKE_TINT.g, c.b * SMOKE_TINT.b, c.a)
 
+const LOBBY_UI := "res://multiplayer/scripts/global scripts/MP_LobbyUI.gd"
+
 func _on_node_added(n: Node):
 	_unlit_smoke(n)
 	if _in_warmup(n):
@@ -75,6 +77,11 @@ func _on_node_added(n: Node):
 			_collect_materials(n)
 		return
 	var sc = n.get_script()
+	if sc and sc.resource_path == LOBBY_UI:
+		# Switch with several users: ask once which one is playing, for the multiplayer name (+ menu changes it)
+		var st = get_node_or_null("/root/Steam")
+		if st and st.has_method("nx_needs_user") and st.nx_needs_user():
+			st.nx_pick_user()
 	if n is GeometryInstance3D:
 		_collect_materials(n)
 	if n is CanvasItem and n.material is ShaderMaterial and (n.get_parent() is BackBufferCopy or _reads_screen(n.material)):

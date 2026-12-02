@@ -422,9 +422,18 @@ var lbl_mp_status: Label
 func _build_online_tab():
 	var o := _page("ONLINE")
 	var help := Label.new()
-	help.text = "Multiplayer: MULTIPLAYER in the main menu.\nHost: create a lobby, then COPY LOBBY ID shows your code.\nOthers: JOIN WITH PASTED ID and type that code."
+	help.text = "Not needed to play: host and join in MULTIPLAYER in the main menu\n(host: COPY LOBBY ID shows your code; others: JOIN WITH PASTED ID).\nThe options below are only for when someone cannot join."
 	help.modulate = Color(0.8, 0.8, 0.8)
 	o.add_child(help)
+	var name_btn: Button = null
+	var stn = get_node_or_null("/root/Steam")
+	if OS.get_name() == "Switch" and stn and stn.has_method("nx_pick_user"):
+		var lbl_name := Label.new()
+		lbl_name.text = "Your name: %s" % stn.getPersonaName()
+		o.add_child(lbl_name)
+		name_btn = _button(o, "Choose user (your multiplayer name)", func():
+			if stn.nx_pick_user():
+				lbl_name.text = "Your name: %s (from the next lobby on)" % stn.getPersonaName())
 	lbl_mycode = Label.new()
 	o.add_child(lbl_mycode)
 	first_focus[2] = _button(o, "Show my code", func():
@@ -448,6 +457,8 @@ func _build_online_tab():
 			lbl_mp_status.text = "Letting in %s for a minute: they can join now." % code
 		else:
 			lbl_mp_status.text = "That is not a valid code (18 digits).")
+	if name_btn:
+		first_focus[2] = name_btn
 	var note := Label.new()
 	note.text = "Only needed when a player cannot join: they tap Show my code,\nthe host enters it here, then they join again."
 	note.modulate = Color(0.7, 0.7, 0.7)

@@ -9290,10 +9290,10 @@ index 0000000..14ae6b7
 +} // extern "C"
 diff --git a/platform/switch/godot_switch.cpp b/platform/switch/godot_switch.cpp
 new file mode 100644
-index 0000000..4c5d8d0
+index 0000000..597dbc1
 --- /dev/null
 +++ b/platform/switch/godot_switch.cpp
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,180 @@
 +#include "os_switch.h"
 +
 +#include "main/main.h"
@@ -9323,7 +9323,12 @@ index 0000000..4c5d8d0
 +
 +extern "C" void userAppInit(void) {
 +	nx_saltynx_init(); // before anything else takes this process's sessions
-+	sockets_ok = R_SUCCEEDED(socketInitializeDefault());
++	// More BSD sessions than the default 3: a socket call that waits (the router search on its own thread waits up to
++	// 2 s for answers) holds its session, and the game's network update on the main thread queued behind it (30-550 ms
++	// stalls every frame in the lobby until the search ended).
++	SocketInitConfig sock_cfg = *socketGetDefaultInitConfig();
++	sock_cfg.num_bsd_sessions = 8;
++	sockets_ok = R_SUCCEEDED(socketInitialize(&sock_cfg));
 +	if (sockets_ok) {
 +		nxlink_sock = nxlinkStdio();
 +	}
@@ -9414,25 +9419,50 @@ index 0000000..4c5d8d0
 +		}
 +	}
 +	{
-+		// The Switch user's profile nickname, for the multiplayer name (SteamStub.gd reads nx/profile_name): the user
-+		// the game was started with, else the last one who opened an application. Empty when neither can be read.
++		// The Switch user's profile nickname, for the multiplayer name (SteamStub.gd reads nx/profile_name). Started from
++		// the homebrew menu there is often no "preselected" user and acc:u0 can refuse a non-game process, so this tries
++		// acc:u1 and acc:u0 in turn and, in each: the user the game was started with, the last user who opened an
++		// application, then the only user on the console. Every result is logged; empty when none of them works.
 +		String nick;
-+		if (R_SUCCEEDED(accountInitialize(AccountServiceType_Application))) {
++		const AccountServiceType types[2] = { AccountServiceType_System, AccountServiceType_Application };
++		for (int t = 0; t < 2 && nick.is_empty(); t++) {
++			Result r = accountInitialize(types[t]);
++			printf("[nx] profile: acc:u%d init 0x%x\n", t == 0 ? 1 : 0, r);
++			if (R_FAILED(r)) {
++				continue;
++			}
 +			AccountUid uid = {};
-+			Result r = accountGetPreselectedUser(&uid);
++			const char *how = "";
++			if (types[t] == AccountServiceType_Application) {
++				r = accountGetPreselectedUser(&uid);
++				printf("[nx] profile: preselected 0x%x\n", r);
++				how = "preselected";
++			}
 +			if (R_FAILED(r) || !accountUidIsValid(&uid)) {
++				uid = {};
 +				r = accountGetLastOpenedUser(&uid);
++				printf("[nx] profile: last opened 0x%x valid %d\n", r, accountUidIsValid(&uid));
++				how = "last opened";
++			}
++			if (R_FAILED(r) || !accountUidIsValid(&uid)) {
++				AccountUid uids[ACC_USER_LIST_SIZE] = {};
++				s32 count = 0;
++				r = accountListAllUsers(uids, ACC_USER_LIST_SIZE, &count);
++				printf("[nx] profile: users 0x%x count %d\n", r, count);
++				uid = R_SUCCEEDED(r) && count == 1 ? uids[0] : AccountUid{};
++				how = "only user";
 +			}
 +			AccountProfile prof;
-+			if (R_SUCCEEDED(r) && accountUidIsValid(&uid) && R_SUCCEEDED(accountGetProfile(&prof, uid))) {
++			if (accountUidIsValid(&uid) && R_SUCCEEDED(r = accountGetProfile(&prof, uid))) {
 +				AccountProfileBase base = {};
-+				if (R_SUCCEEDED(accountProfileGet(&prof, nullptr, &base))) {
++				if (R_SUCCEEDED(r = accountProfileGet(&prof, nullptr, &base))) {
 +					char name[sizeof(base.nickname) + 1] = {};
 +					memcpy(name, base.nickname, sizeof(base.nickname));
 +					nick = String::utf8(name).strip_edges();
 +				}
 +				accountProfileClose(&prof);
 +			}
++			printf("[nx] profile: %s via %s (0x%x)\n", nick.is_empty() ? "no name" : "name read", how, r);
 +			accountExit();
 +		}
 +		ProjectSettings::get_singleton()->set_setting("nx/profile_name", nick);
@@ -9786,10 +9816,10 @@ index 0000000..d31910a
 +void nx_saltynx_frame(); // after every presented frame
 diff --git a/platform/switch/os_switch.cpp b/platform/switch/os_switch.cpp
 new file mode 100644
-index 0000000..fc1daff
+index 0000000..de9023e
 --- /dev/null
 +++ b/platform/switch/os_switch.cpp
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,170 @@
 +#include "os_switch.h"
 +
 +#include "display_server_switch.h"
@@ -9915,12 +9945,57 @@ index 0000000..fc1daff
 +	}
 +	main_loop->finalize();
 +}
++
++// The multiplayer name (SteamStub.gd): a homebrew program is not told which user started it, so on a Switch with
++// several users the game shows the system's own user picker once and keeps the chosen nickname.
++Error OS_Switch::execute(const String &p_path, const List<String> &p_arguments, String *r_pipe, int *r_exitcode, bool read_stderr, Mutex *p_pipe_mutex, bool p_open_console) {
++	if (p_path != "nx:select-user") {
++		return ERR_UNAVAILABLE;
++	}
++	// The picker asks the account service whether new users may be created, so that service must be open first.
++	Result r = accountInitialize(AccountServiceType_System);
++	if (R_FAILED(r)) {
++		r = accountInitialize(AccountServiceType_Application);
++	}
++	if (R_FAILED(r)) {
++		printf("[nx] user picker: account service 0x%x\n", r);
++		if (r_exitcode) {
++			*r_exitcode = 1;
++		}
++		return OK;
++	}
++	AccountUid uid = {};
++	PselUserSelectionSettings settings = {};
++	r = pselShowUserSelector(&uid, &settings);
++	String nick;
++	if (R_SUCCEEDED(r) && accountUidIsValid(&uid)) {
++		AccountProfile prof;
++		if (R_SUCCEEDED(r = accountGetProfile(&prof, uid))) {
++			AccountProfileBase base = {};
++			if (R_SUCCEEDED(r = accountProfileGet(&prof, nullptr, &base))) {
++				char name[sizeof(base.nickname) + 1] = {};
++				memcpy(name, base.nickname, sizeof(base.nickname));
++				nick = String::utf8(name).strip_edges();
++			}
++			accountProfileClose(&prof);
++		}
++	}
++	accountExit();
++	printf("[nx] user picker: 0x%x, %s\n", r, nick.is_empty() ? "no name" : "name read");
++	if (r_pipe) {
++		*r_pipe = nick;
++	}
++	if (r_exitcode) {
++		*r_exitcode = nick.is_empty() ? 1 : 0;
++	}
++	return OK;
++}
 diff --git a/platform/switch/os_switch.h b/platform/switch/os_switch.h
 new file mode 100644
-index 0000000..b993ce2
+index 0000000..ea804a2
 --- /dev/null
 +++ b/platform/switch/os_switch.h
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,54 @@
 +#ifndef OS_SWITCH_H
 +#define OS_SWITCH_H
 +
@@ -9949,7 +10024,8 @@ index 0000000..b993ce2
 +	String get_version() const override;
 +	String get_executable_path() const override { return exe_path; }
 +
-+	Error execute(const String &p_path, const List<String> &p_arguments, String *r_pipe = nullptr, int *r_exitcode = nullptr, bool read_stderr = false, Mutex *p_pipe_mutex = nullptr, bool p_open_console = false) override { return ERR_UNAVAILABLE; }
++	// Only "nx:select-user": the Switch's user picker; the chosen user's nickname goes to the output.
++	Error execute(const String &p_path, const List<String> &p_arguments, String *r_pipe = nullptr, int *r_exitcode = nullptr, bool read_stderr = false, Mutex *p_pipe_mutex = nullptr, bool p_open_console = false) override;
 +	Error create_process(const String &p_path, const List<String> &p_arguments, ProcessID *r_child_id = nullptr, bool p_open_console = false) override { return ERR_UNAVAILABLE; }
 +	Error kill(const ProcessID &p_pid) override { return ERR_UNAVAILABLE; }
 +	int get_process_id() const override { return 1; }

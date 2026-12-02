@@ -53,6 +53,7 @@ var net: RefCounted
 var real_steam: Object = null # GodotSteam, when this runs as the PC crossplay mod
 var my_id := 0
 var my_name := ""
+var picked_name := ""
 var lobby_id := 0
 var forced_port := false
 
@@ -88,7 +89,12 @@ func _init() -> void:
 		cfg.save(path)
 	# On a Switch: the profile's nickname (read by the engine at start), unless the name in the file was changed by
 	# hand. Not stored, so a different user or a renamed profile shows up as such.
+	# The user picked in the Switch's user picker (stored) comes first; a homebrew program is usually not told who
+	# started it.
+	picked_name = String(cfg.get_value("mp", "picked", ""))
 	var profile := String(ProjectSettings.get_setting("nx/profile_name", "")).strip_edges()
+	if picked_name != "":
+		profile = picked_name
 	if profile != "" and my_name == "Player %04d" % (my_id % 10000):
 		my_name = profile
 	net = load((get_script() as Script).resource_path.get_base_dir().path_join("SteamNet.gd")).new(my_id, my_name)
@@ -100,6 +106,29 @@ func _init() -> void:
 
 func _ready() -> void:
 	pass
+
+# Switch: the name still has to come from a profile (several users, none known): the multiplayer lobby asks once.
+func nx_needs_user() -> bool:
+	return OS.get_name() == "Switch" and picked_name == "" and my_name == "Player %04d" % (my_id % 10000)
+
+# Switch: show the system's user picker and use that user's nickname from now on. False when cancelled.
+func nx_pick_user() -> bool:
+	if OS.get_name() != "Switch":
+		return false
+	var out := []
+	if OS.execute("nx:select-user", [], out) != 0 or out.is_empty() or String(out[0]).strip_edges() == "":
+		return false
+	picked_name = String(out[0]).strip_edges()
+	var cfg := ConfigFile.new()
+	cfg.load("user://nx_multiplayer.cfg")
+	cfg.set_value("mp", "picked", picked_name)
+	cfg.save("user://nx_multiplayer.cfg")
+	my_name = picked_name
+	net.my_name = picked_name
+	var gs = get_node_or_null("/root/GlobalSteam")
+	if gs:
+		gs.set("STEAM_NAME", picked_name) # the game reads the name once at start
+	return true
 
 func _process(_delta: float) -> void:
 	net.poll()

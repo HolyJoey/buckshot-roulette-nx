@@ -68,6 +68,14 @@ SCRIPT_EDITS = {
         (b"GlobalVariables.using_gl = !is_instance_valid(RenderingServer.get_rendering_device())",
          b"GlobalVariables.using_gl = false # Switch port: rendered like Forward+ (see make_switch_pck.py)"),
     ],
+    # The lobby's VHS filter subtracts pow(x, 3.0) with x slightly below zero for 1.5 s out of every 3 s. pow() of a
+    # negative number is undefined in GLSL: PC drivers return the cube, the Switch's GPU returns NaN, which blacked out
+    # the whole screen in that half of the cycle. The cube written out is the same value without the NaN.
+    "res://multiplayer/misc/vhs_shader.gdshader": [
+        (b"final.rgb = yiq2rgb(vec3(y, i, q)) - pow(s + e * 2.0, 3.0);",
+         b"float k = s + e * 2.0; // Switch port: pow() of a negative number is NaN on the Switch (make_switch_pck.py)\n"
+         b"    final.rgb = yiq2rgb(vec3(y, i, q)) - k * k * k;"),
+    ],
 }
 
 
@@ -137,7 +145,7 @@ def main():
             if e.path == nro_icon.ICON_PATH:
                 f.seek(e.offset)
                 icon_png = f.read(e.size)
-            if not e.path.endswith(".gd") or not e.path.startswith(EDITED_SCRIPTS):
+            if e.path not in SCRIPT_EDITS and (not e.path.endswith(".gd") or not e.path.startswith(EDITED_SCRIPTS)):
                 continue
             f.seek(e.offset)
             code = f.read(e.size)
@@ -147,7 +155,8 @@ def main():
                     sys.exit("unexpected game version: %s has changed" % e.path)
                 new = new.replace(a, b)
             # every scene change shows "Loading..." first (NxMenu.nx_change_scene)
-            new = new.replace(SCENE_CHANGE, SCENE_CHANGE_NX)
+            if e.path.endswith(".gd"):
+                new = new.replace(SCENE_CHANGE, SCENE_CHANGE_NX)
             if new != code:
                 extra[e.path] = new
         items = [(e.path, (f, e.offset, e.size, e.md5)) for e in entries if e.path not in extra]

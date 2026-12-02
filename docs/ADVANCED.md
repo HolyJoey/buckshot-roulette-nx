@@ -84,9 +84,12 @@ calls over UDP:
   answer straight to the asking player, for networks that drop broadcasts to the announcement port.
 - Messages are reliable and ordered (resent every 200 ms), split into pieces of 1100 bytes; the host relays between
   players. A player silent for 90 s counts as gone (a Switch loading a scene does not answer for a while).
-- Player name: on the Switch, the nickname of the user the game was started with (the engine reads it at start,
-  `nx/profile_name`); "Player 1234" when it cannot be read. A name typed into `nx_multiplayer.cfg` by hand wins. PC
-  mod: the Steam name.
+- Player name: on the Switch, a user's nickname. Started from the homebrew menu the game is usually not told which
+  user is playing, so the first visit to the multiplayer lobby opens the system's user picker
+  (`OS.execute("nx:select-user")` in the engine) and the choice is kept (`picked` in `nx_multiplayer.cfg`;
+  + > ONLINE > Choose user changes it). When the game was started with a user, the engine reads that one at start
+  (`nx/profile_name`) and there is no picker. "Player 1234" when neither works; a name typed into
+  `nx_multiplayer.cfg` by hand wins. PC mod: the Steam name.
 - PC mod: `mods/pc_crossplay/nx_crossplay/NxCrossplay.gd` rewrites `Steam.` to `NxSteam.` in the game's multiplayer
   scripts at start-up (only in CROSSPLAY mode; the mode is stored in `nx_crossplay/settings.cfg` in the game's user
   folder) and adds the MULTIPLAYER: CROSSPLAY / STEAM line to the main menu. The release zip has no installer: the
@@ -123,6 +126,9 @@ PC) in ways the engine patch corrects:
   club lamps lit the table, the shells and the shotgun. The masks now apply in both cases.
 - No shadows: lamps that cast shadows on PC are dimmed to 0.95 of their energy, which matches Forward+ at both tables,
   in the bathroom and on the club walkway (measured with the same views in both renderers).
+- The multiplayer lobby's VHS filter takes `pow()` of a slightly negative number for 1.5 s of every 3 s. PC drivers
+  return the cube; the Switch's GPU returns NaN and the whole screen went black. The pack builder writes the cube out
+  (`make_switch_pck.py`, `vhs_shader.gdshader`).
 
 ## Scene loading
 

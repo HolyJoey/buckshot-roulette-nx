@@ -60,7 +60,13 @@ Up to 4 players, online through codes (no Steam account, no server) or on the sa
 > location and internet provider). Only give it to people you trust, and don't post it in public chats or show it on
 > a stream. The codes from **Show my code** work the same way.
 
-On the Switch your name in the lobby is the nickname of the Switch user you started the game with.
+Your name in the lobby: the first time you open MULTIPLAYER on the Switch, it asks which user is playing and uses
+that user's nickname. Change it later under **+ > ONLINE > Choose user**.
+
+**If someone can't join (optional)**
+
+The **+ > ONLINE** page is not needed to play: hosting and joining happen in MULTIPLAYER in the main menu. Its
+extra steps are only for when a player cannot get into a lobby.
 
 If someone cannot get in: they open **+ > ONLINE > Show my code**, the host enters that code under
 **+ > ONLINE > Host: let a player in with their code**, and they join again within a minute.
@@ -89,6 +95,16 @@ mod, `BuckshotRouletteNX-crossplay-mod-*.zip` from the release:
 - On PC, F7 shows and copies your own code, F8 lets in the player whose code is on the clipboard and F9 turns
   "my router forwards port 41950" on and off (the Switch's ONLINE page has the same three).
 - Everyone needs the same game version: the Switch pack is built from a Steam copy, so update both together.
+
+## Problems?
+
+Open an issue under [Issues](https://github.com/HolyJoey/buckshot-roulette-nx/issues), or message me on Discord:
+`holyjoey.` (the dot at the end is part of the username). Say whether it's the Switch or the PC mod, and what
+happened right before.
+
+A log helps: on the Switch `sd:/switch/buckshot_roulette/godot_log.txt`, on PC `logs/godot.log` in the game's user
+folder. **Remove your IP address first:** after a multiplayer session the log contains it (the line with
+"internet address", and the lobby codes, which are your address too).
 
 ## Building
 
