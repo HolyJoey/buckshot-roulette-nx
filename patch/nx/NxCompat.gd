@@ -58,7 +58,12 @@ func _reads_screen(m: ShaderMaterial) -> bool:
 # table), it costs ~0.3 ms and looks the same. Also for the warm-up's copies, so the unshaded shader is ready.
 const SMOKE_TINT := Color(1.2, 0.8, 0.45)
 func _unlit_smoke(n: Node):
-	if !(n is GPUParticles3D) or !String(n.name).begins_with("particle_smoke") or !String(n.get_path()).contains("shotgun main parent"):
+	if !(n is GPUParticles3D) or !String(n.name).begins_with("particle_smoke"):
+		return
+	# single player: the shotgun's emitters; multiplayer: each player's muzzle smoke (20 quads, spawned per shot), which
+	# made the frames after being shot 50-90 ms on the GPU (17 ms otherwise)
+	var cs := get_tree().current_scene
+	if !String(n.get_path()).contains("shotgun main parent") and !(cs and cs.scene_file_path.begins_with("res://multiplayer/")):
 		return
 	var m = n.material_override if n.material_override else (n.draw_pass_1.surface_get_material(0) if n.draw_pass_1 else null)
 	if !(m is BaseMaterial3D) or m.has_meta("nx_unlit_smoke") or m.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:

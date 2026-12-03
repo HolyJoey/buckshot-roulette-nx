@@ -74,7 +74,8 @@ SCRIPT_EDITS = {
     "res://multiplayer/misc/vhs_shader.gdshader": [
         (b"final.rgb = yiq2rgb(vec3(y, i, q)) - pow(s + e * 2.0, 3.0);",
          b"float k = s + e * 2.0; // Switch port: pow() of a negative number is NaN on the Switch (make_switch_pck.py)\n"
-         b"    final.rgb = yiq2rgb(vec3(y, i, q)) - k * k * k;"),
+         b"    // Switch port: 1.5x brighter, the green lobby text was hard to read (OLED especially)\n"
+         b"    final.rgb = (yiq2rgb(vec3(y, i, q)) - k * k * k) * 1.5;"),
     ],
 }
 

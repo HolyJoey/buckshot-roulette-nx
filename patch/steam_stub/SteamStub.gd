@@ -150,6 +150,24 @@ func _on_join_result(code: int, ok: bool) -> void:
 	if ok:
 		lobby_id = code
 	lobby_joined.emit(code, 0, false, CHAT_ROOM_ENTER_RESPONSE_SUCCESS if ok else CHAT_ROOM_ENTER_RESPONSE_DOESNT_EXIST)
+	if not ok:
+		var where := "+ > ONLINE" if OS.get_name() == "Switch" else "the guide, \"If someone can't join\""
+		_show_join_error("The host didn't answer.\nCheck the code. If it's right, see %s." % where)
+
+# The game says "lobby no longer exists" for every failed join; over our connection the reason is known, so the
+# popup's text is replaced with it (the game fills the popup 0.1 s after the failure).
+func _show_join_error(text: String) -> void:
+	print("[nx mp] join failed: " + text.replace("\n", " "))
+	await get_tree().create_timer(0.3, true, false, true).timeout
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	for n in scene.find_children("*", "", true, false):
+		var sc = n.get_script()
+		if sc and sc.resource_path.ends_with("/MP_LobbyUI.gd"):
+			if n.ui_parent_popup_window.visible:
+				n.ui_label_popup.text = text
+			return
 
 func _on_member_entered(id: int) -> void:
 	if lobby_id != 0:
@@ -230,6 +248,10 @@ func joinLobby(id = 0) -> void:
 	lobby_id = 0
 	if not net.join(int(id)):
 		call_deferred("emit_signal", "lobby_joined", int(id), 0, false, CHAT_ROOM_ENTER_RESPONSE_DOESNT_EXIST)
+		if net.parse_code(int(id)).is_empty():
+			_show_join_error("That isn't a lobby code.\nCheck the 18 digits and try again.")
+		else:
+			_show_join_error("No network connection.\nCheck that you're online and try again.")
 
 func leaveLobby(_id = 0) -> void:
 	net.leave()

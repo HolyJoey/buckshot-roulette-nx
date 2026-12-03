@@ -47,6 +47,11 @@ var ok_time := 0.0
 var cooldown := 0.0
 var block_up_until := 0.0
 var last_up_at := -100.0
+# A step down is checked once the new scale has run for a while: if frames did not get faster (the slow part is not the
+# number of pixels, e.g. the multiplayer table), the step is undone and no further steps down are tried for a while.
+var check_at := -1.0 # when to compare, or -1
+var check_ms := 0.0 # frame time before the step
+var block_down_until := 0.0
 var now := 0.0
 var fps_acc := 0.0
 var fps_frames := 0
@@ -71,6 +76,7 @@ func _ready():
 	layer = 127
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	verbose = FileAccess.file_exists(DEBUG_FILE)
+	_quiet_packets.call_deferred()
 	if _is_deko():
 		# deko3d is about three times faster: a steady 30 at full 3D resolution. Dynamic resolution is off by default (for
 		# players who turn the 30 lock off); its floor stays at 75 %.
@@ -152,6 +158,13 @@ func _maybe_warmup():
 	await get_tree().process_frame # let the "Preparing shaders" screen show before collecting
 	warmup.begin()
 # ---------------- settings ----------------
+# The game logs every network packet twice, as long lines: each line is an SD card write, and frames with packets took
+# 20-30 ms in the game's packet code. Its other multiplayer lines (turns, deaths, items) still show what happened.
+func _quiet_packets():
+	var gv = get_node_or_null("/root/GlobalVariables")
+	if gv and "printing_packets" in gv:
+		gv.printing_packets = false
+
 static func _is_deko() -> bool:
 	return RenderingServer.get_video_adapter_name().contains("deko3d")
 
@@ -599,6 +612,7 @@ func _reset_dynamic():
 	cooldown = 1.0
 	block_up_until = 0.0
 	last_up_at = -100.0
+	check_at = -1.0
 
 func _process(delta):
 	now += delta
@@ -650,6 +664,15 @@ func _process(delta):
 	cooldown -= delta
 	if now < settle_until:
 		return # a scale change itself costs a slow frame or two (new 3D buffers): not a sign the new scale is too heavy
+	if check_at >= 0.0 and now >= check_at:
+		check_at = -1.0
+		if ms_value > check_ms * 0.97:
+			if verbose:
+				print("[nx menu] dynamic 3D scale: %.1f ms before, %.1f ms after the step down: no gain, back up" % [check_ms, ms_value])
+			_step(1)
+			block_down_until = now + 30.0
+			miss_times.clear()
+			return
 	if delta > target * 1.25:
 		miss_times.append(now)
 		ok_time = 0.0
@@ -663,8 +686,11 @@ func _process(delta):
 		ok_time += delta
 	while miss_times.size() > 0 and now - miss_times[0] > 2.0:
 		miss_times.pop_front()
-	if cooldown <= 0.0 and miss_times.size() >= 3:
-		_step(-1)
+	if cooldown <= 0.0 and miss_times.size() >= 3 and check_at < 0.0 and now > block_down_until:
+		var before := ms_value
+		if _step(-1):
+			check_ms = before
+			check_at = now + 1.5 # settled (0.5 s) and a full 0.5 s fps window at the new scale
 		miss_times.clear()
 	elif cooldown <= 0.0 and ok_time > 6.0 and now > block_up_until and dyn_scale < SCALE_MAX:
 		_step(1)
@@ -691,10 +717,10 @@ func _log_slow():
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME),
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME) / 1000])
 
-func _step(dir: int):
+func _step(dir: int) -> bool:
 	var sc: float = clamp(dyn_scale + dir * SCALE_STEP, dyn_min, SCALE_MAX)
 	if sc == dyn_scale:
-		return
+		return false
 	dyn_scale = sc
 	_set_scale(sc)
 	cooldown = 1.0
@@ -703,3 +729,4 @@ func _step(dir: int):
 		print("[nx menu] dynamic 3D scale -> %.2f" % sc)
 	if panel.visible:
 		_refresh()
+	return true

@@ -61,21 +61,26 @@ func _process(delta):
 # The game puts the controller selection on a phase's first button only when controller mode is already on as the phase
 # starts (waiver, items, shotgun...). After a touch it is off, and the game's way back (its previous focus) points at a
 # button of an earlier phase that is gone: nothing gets selected. Then select the first visible button of this phase.
+# Multiplayer has its own copies of these scripts (MP_...): there the game also misses the shotgun button now and then
+# (the turn starts while the screen is still coming back from a shot), and A did nothing for the rest of the turn.
+# There the button the game meant (its previousFocus) is taken first.
 func _ensure_focus():
-	var cursor := _find_script("CursorManager.gd")
+	var cursors := _find_scripts("CursorManager.gd") + _find_scripts("MP_CursorManager.gd")
+	var active := cursors.any(func(c): return c.controller_active)
 	if OS.get_environment("NX_DEBUG_FOCUS") == "1":
 		var fo := get_viewport().gui_get_focus_owner()
-		print("[nx focus] cursor=%s active=%s focus=%s visible=%s" % [cursor, cursor.controller_active if cursor else "-", fo, fo.is_visible_in_tree() if fo else "-"])
-	if cursor == null or !cursor.controller_active:
+		print("[nx focus] cursors=%d active=%s focus=%s visible=%s" % [cursors.size(), active, fo, fo.is_visible_in_tree() if fo else "-"])
+	if !active:
 		return
 	var f := get_viewport().gui_get_focus_owner()
 	if f != null and f.is_visible_in_tree():
 		return
-	for cm in _find_scripts("ControllerManager.gd"):
-		for b in cm.buttons:
-			if _selectable(b):
-				b.grab_focus()
-				return
+	if _rescue_focus():
+		return
+	# The scene may have gained its controller scripts since they were looked up (multiplayer adds the players' nodes
+	# after the scene starts): look again once.
+	if _refresh_found() and _rescue_focus():
+		return
 	# not in the game's lists (e.g. the credits' return button): any selectable control on screen
 	for c in get_tree().current_scene.find_children("*", "Control", true, false):
 		if _selectable(c):
@@ -88,33 +93,56 @@ func _ensure_focus():
 			if c.focus_mode != Control.FOCUS_NONE:
 				print("[nx focus] candidate %s visible=%s mode=%d" % [c.name, c.is_visible_in_tree(), c.focus_mode])
 
+func _rescue_focus() -> bool:
+	for cm in _find_scripts("MP_ControllerManager.gd"):
+		var p = cm.previousFocus
+		if is_instance_valid(p) and _selectable(p):
+			p.grab_focus()
+			print("[nx focus] multiplayer: selected %s again" % p.name)
+			return true
+	for cm in _find_scripts("ControllerManager.gd") + _find_scripts("MP_ControllerManager.gd"):
+		for b in cm.buttons:
+			# single player: the button script sits on the button; multiplayer: on a child of it
+			var c = b if b is Control else (b.get_parent() if is_instance_valid(b) else null)
+			if _selectable(c):
+				c.grab_focus()
+				return true
+	return false
+
 func _selectable(c) -> bool:
-	if !(c is Control) or !c.is_visible_in_tree() or c.focus_mode == Control.FOCUS_NONE:
+	if !is_instance_valid(c) or !(c is Control) or !c.is_visible_in_tree() or c.focus_mode == Control.FOCUS_NONE:
 		return false
 	return !(c is BaseButton and c.disabled)
 
-# Nodes with a given script in the current scene, looked up once per scene (searching the whole scene, about 2000
-# nodes, on every button press cost frames on the Switch).
-var found_cache := {} # script name -> [scene instance id, [nodes]]
+# Nodes with a given script in the current scene, looked up in one pass per scene (searching the whole scene, about
+# 2000 nodes, on every button press cost frames on the Switch).
+var found_scene := 0 # instance id of the scene the lookup is for
+var found := {} # script file name -> [nodes]
+var found_at := -100.0 # when the lookup was made (seconds)
 
 func _find_scripts(script_name: String) -> Array:
 	var scene := get_tree().current_scene
 	if scene == null:
 		return []
-	var c = found_cache.get(script_name)
-	if c and c[0] == scene.get_instance_id():
-		return c[1].filter(func(n): return is_instance_valid(n))
-	var found := []
-	for n in scene.find_children("*", "", true, false):
-		var sc = n.get_script()
-		if sc and sc.resource_path.ends_with("/" + script_name):
-			found.append(n)
-	found_cache[script_name] = [scene.get_instance_id(), found]
-	return found
+	if found_scene != scene.get_instance_id():
+		found_scene = scene.get_instance_id()
+		found.clear()
+		found_at = Time.get_ticks_msec() / 1000.0
+		for n in scene.find_children("*", "", true, false):
+			var sc = n.get_script()
+			if sc:
+				var file: String = sc.resource_path.get_file()
+				if !found.has(file):
+					found[file] = []
+				found[file].append(n)
+	return found.get(script_name, []).filter(func(n): return is_instance_valid(n))
 
-func _find_script(script_name: String) -> Node:
-	var all := _find_scripts(script_name)
-	return all[0] if all.size() > 0 else null
+# Looks the scene up again on the next _find_scripts call, at most every 2 s.
+func _refresh_found() -> bool:
+	if Time.get_ticks_msec() / 1000.0 - found_at < 2.0:
+		return false
+	found_scene = 0
+	return true
 
 func _set_dir(b: int):
 	if b == dir:

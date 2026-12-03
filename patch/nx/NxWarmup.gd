@@ -38,13 +38,23 @@ var unlit_copies := {} # smoke material instance id -> its unshaded copy (see _w
 var canvas_mats: Array = [] # ShaderMaterial for CanvasItems
 var particles: Array = [] # [process material, draw pass mesh, material_override or null]
 var envs: Array = [] # Environment, one per distinct shader-relevant setup (fog, sky)
+# Environments whose sky has its own shader, beyond the one in envs with the same fog/sky setup (the multiplayer ending's
+# sky, swapped in by a script: 2 x 2.3 s compiled when the match ended). Each is shown for a few frames on its own.
+var sky_envs: Array = []
+var sky_idx := 0
+var slow_batch := false # this batch needs a few frames: new particles are drawn once processed, a new sky first renders its radiance
 # The multiplayer scene has a directional light (the moon, for the outside only) and a spot light, which single player
 # never uses: the scene shader has variants per light type (directional / omni / spot each on or off), so surfaces
 # compiled in the match (about 30 at the start, more when a player was shot). Everything the multiplayer scenes draw gets
 # extra passes with the match's environment and these light setups ([omni, spot]; the directional is on, with the
 # moon's cull mask, and each surface keeps its layers from the scene: the renderer then picks the variants the match
 # uses). Setups a surface already had in the passes before cost no compile.
-const MP_PASSES := [[false, false], [true, false], [false, true], [true, true]]
+# [omni, spot, directional]. In the match the moon's light reaches nothing at the table, so the surfaces there use the
+# variants without the directional: with the spot on those were compiled mid-game (shotgun loaded, player shot). Without
+# the spot they come from the passes before (the match's environment is one of envs).
+const MP_PASSES := [[false, false, true], [true, false, true], [false, true, true], [true, true, true],
+		[false, true, false], [true, true, false]]
+var mp_part := 0 # the particles after the multiplayer passes: 0 with the directional, 1 without
 var mp_surfaces: Array = [] # [mesh, surface, material, skin, layers]
 var mp_env: Environment = null
 var mp_dir_mask := 0xFFFFFFFF # the match's directional light's cull mask
@@ -68,7 +78,7 @@ static func key(lights_per_object: int, low_lighting: bool) -> String:
 	# (a shader constant) and low lighting (another material variant).
 	var exe := OS.get_executable_path()
 	# "v1": bump only when the set of warmed shaders changes.
-	var key := "v6|%s|%d|%d|%d|%s" % [Engine.get_version_info().string, FileAccess.get_modified_time(exe), lights_per_object, int(low_lighting), exe.get_file()]
+	var key := "v8|%s|%d|%d|%d|%s" % [Engine.get_version_info().string, FileAccess.get_modified_time(exe), lights_per_object, int(low_lighting), exe.get_file()]
 	# deko3d build: its GL version names the shader binary version and compiler options (compiled shaders from another
 	# combination are not reused, so the warm-up has to run again)
 	if RenderingServer.get_video_adapter_name().contains("deko3d"):
@@ -136,7 +146,7 @@ func _collect():
 		sm.shader = compat._merged()
 		sm.set_shader_parameter("nx_posterize", 1.0)
 		canvas_mats.append(sm)
-	print("[nx warmup] %d surfaces (%d in SubViewports, %d in multiplayer), %d canvas shaders, %d particle systems, %d environments in %d ms" % [surfaces.size(), sv_surfaces.size(), mp_surfaces.size(), canvas_mats.size(), particles.size(), envs.size(), Time.get_ticks_msec() - t0])
+	print("[nx warmup] %d surfaces (%d in SubViewports, %d in multiplayer), %d canvas shaders, %d particle systems, %d environments (+%d skies) in %d ms" % [surfaces.size(), sv_surfaces.size(), mp_surfaces.size(), canvas_mats.size(), particles.size(), envs.size(), sky_envs.size(), Time.get_ticks_msec() - t0])
 
 func _walk_scene(ps: PackedScene, depth: int):
 	var st := ps.get_state()
@@ -275,8 +285,21 @@ func _add_env(e: Environment):
 	var k := "%d|%d" % [int(e.fog_enabled), int(e.background_mode == Environment.BG_SKY and e.sky != null)]
 	for o in envs:
 		if "%d|%d" % [int(o.fog_enabled), int(o.background_mode == Environment.BG_SKY and o.sky != null)] == k:
+			_add_sky_env(e, o)
 			return
 	envs.append(e)
+
+func _sky_material(e: Environment) -> Material:
+	return e.sky.sky_material if e.background_mode == Environment.BG_SKY and e.sky != null else null
+
+func _add_sky_env(e: Environment, same_setup: Environment):
+	var m := _sky_material(e)
+	if m == null or m == _sky_material(same_setup):
+		return
+	for o in envs + sky_envs:
+		if _sky_material(o) == m:
+			return
+	sky_envs.append(e)
 
 func _seen(o: Object) -> bool:
 	var id := o.get_instance_id()
@@ -321,6 +344,10 @@ func _walk_value(v, depth: int):
 			if stand_in == null:
 				stand_in = BoxMesh.new()
 			_add_surface(stand_in, 0, v)
+	elif v is Environment:
+		# an environment a script swaps in (a variable, not a WorldEnvironment's own)
+		if !_seen(v) and !collecting_mp:
+			_add_env(v)
 	elif v is Resource and v.get_script() != null and !_seen(v):
 		for p in v.get_property_list():
 			if p.usage & PROPERTY_USAGE_SCRIPT_VARIABLE:
@@ -423,6 +450,7 @@ func _draw_particles(from: int, to: int):
 		gp.amount = 4
 		gp.emitting = true
 		_place(gp, i - from)
+		slow_batch = true
 
 func _draw_canvas(from: int, to: int):
 	for i in range(from, to):
@@ -437,7 +465,7 @@ func _draw_canvas(from: int, to: int):
 		r.material = canvas_mats[i]
 		bbc.add_child(r)
 
-enum Stage { IDLE, NEXT_ENV, LIT, UNLIT, MP, PARTICLES, CANVAS, DONE }
+enum Stage { IDLE, NEXT_ENV, LIT, UNLIT, MP, PARTICLES, SKY, CANVAS, DONE }
 
 func _process(_delta):
 	if stage == Stage.IDLE:
@@ -455,6 +483,8 @@ func _process(_delta):
 			done = _mp_batch()
 		Stage.PARTICLES:
 			done = _particle_batch()
+		Stage.SKY:
+			done = _sky_batch()
 		Stage.CANVAS:
 			done = _canvas_batch()
 		Stage.DONE:
@@ -462,6 +492,11 @@ func _process(_delta):
 	if done < 0:
 		return
 	wait = 1 # let the batch render (and compile) before replacing it
+	if slow_batch:
+		# a single frame was not always enough (the multiplayer smoke's shader was compiled mid-game although its
+		# batch had been shown)
+		wait = 4
+		slow_batch = false
 	var total := _total()
 	bar.max_value = max(total, 1)
 	bar.value = done
@@ -469,10 +504,10 @@ func _process(_delta):
 
 # Per environment setup (fog/sky variants of the scene shader) every surface is drawn with and without the light.
 func _total() -> int:
-	return _base_total() + particles.size() + _mp_total() + canvas_mats.size()
+	return _base_total() + particles.size() + _mp_total() + sky_envs.size() + canvas_mats.size()
 
 func _mp_total() -> int:
-	return 0 if mp_surfaces.is_empty() else mp_surfaces.size() * MP_PASSES.size() + particles.size()
+	return 0 if mp_surfaces.is_empty() else mp_surfaces.size() * MP_PASSES.size() + particles.size() * 2
 
 func _base_total() -> int:
 	return surfaces.size() * max(envs.size(), 1) * 2 + sv_surfaces.size() * 2
@@ -519,8 +554,9 @@ func _surface_batch() -> int:
 func _start_mp():
 	idx = 0
 	mp_pass = 0
+	mp_part = 0
 	if mp_surfaces.is_empty():
-		stage = Stage.CANVAS
+		stage = Stage.SKY
 		return
 	if env_node:
 		env_node.queue_free()
@@ -533,7 +569,7 @@ func _start_mp():
 
 func _mp_batch() -> int:
 	if mp_pass >= MP_PASSES.size():
-		dir_light.visible = true
+		dir_light.visible = mp_part == 0
 		dir_light.light_cull_mask = mp_dir_mask
 		light.visible = true
 		spot.visible = true
@@ -541,11 +577,14 @@ func _mp_batch() -> int:
 		var pto: int = min(idx + PER_FRAME, particles.size())
 		_draw_particles(idx, pto)
 		idx = pto
+		var pdone: int = _base_total() + particles.size() + mp_surfaces.size() * MP_PASSES.size() + mp_part * particles.size() + idx
 		if idx >= particles.size():
 			idx = 0
-			stage = Stage.CANVAS
-		return _base_total() + particles.size() + mp_surfaces.size() * MP_PASSES.size() + idx
-	dir_light.visible = true
+			mp_part += 1
+			if mp_part > 1:
+				stage = Stage.SKY
+		return pdone
+	dir_light.visible = MP_PASSES[mp_pass][2]
 	dir_light.light_cull_mask = mp_dir_mask
 	light.visible = MP_PASSES[mp_pass][0]
 	spot.visible = MP_PASSES[mp_pass][1]
@@ -570,6 +609,21 @@ func _particle_batch() -> int:
 		_start_mp()
 		return _base_total() + particles.size()
 	return _base_total() + idx
+
+# Each extra sky behind an empty view (its background and radiance shaders), a few frames each.
+func _sky_batch() -> int:
+	if sky_idx >= sky_envs.size():
+		stage = Stage.CANVAS
+		idx = 0
+		return -1
+	_clear_batch()
+	if env_node == null:
+		env_node = WorldEnvironment.new()
+		world_root.add_child(env_node)
+	env_node.environment = sky_envs[sky_idx]
+	sky_idx += 1
+	slow_batch = true
+	return _total() - canvas_mats.size() - sky_envs.size() + sky_idx
 
 func _canvas_batch() -> int:
 	_clear_batch()

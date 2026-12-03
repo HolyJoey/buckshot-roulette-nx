@@ -58,6 +58,16 @@ var last_knock_ms := 0
 var upnp_thread: Thread
 var upnp_ok := false
 
+# Socket thread: every send and receive happens on it. On a Switch a socket call now and then takes 30-50 ms (and up to
+# 250 ms while the lobby loads), even with nothing to read; on the main thread each of those was a dropped frame. The
+# main thread only hands packets over through two queues.
+var io_thread: Thread
+var io_mutex := Mutex.new()
+var io_run := false
+var io_in := [] # received: [from the lobby announcement socket, bytes, ip, port]
+var io_out := [] # to send: [ip, port, bytes, log an error]
+var local_port := 0 # the game socket's own port
+
 # Peers by id: {ip, port, next_send_seq, next_recv_seq, out: {seq: [bytes, last_ms]}, in_buf: {seq: [flags, bytes]},
 # assembling: PackedByteArray, last_heard_ms, name}
 var peers := {}
@@ -84,6 +94,10 @@ signal message_ready()
 func _init(id: int, name: String) -> void:
 	my_id = id
 	my_name = name
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		close() # stops the socket thread before the sockets go
 
 # ---------------------------------------------------------------- codes
 
@@ -123,7 +137,7 @@ static func parse_code(code: int) -> Array:
 func my_code() -> int:
 	if public_ip == "":
 		return 0
-	return make_code(public_ip, udp.get_local_port() if forced_port and bound else public_port)
+	return make_code(public_ip, local_port if forced_port and bound else public_port)
 
 # ---------------------------------------------------------------- socket, STUN, UPnP
 
@@ -138,22 +152,67 @@ func open() -> bool:
 	if not bound:
 		push_warning("[nx mp] could not open a UDP port")
 		return false
+	local_port = udp.get_local_port()
 	if lan.bind(LAN_PORT, "*") == OK:
 		lan_bound = true
 	else:
 		print("[nx mp] LAN announcements: port %d is taken (another copy of the game on this device?)" % LAN_PORT)
+	io_run = true
+	io_thread = Thread.new()
+	io_thread.start(_io_loop)
 	_stun()
 	upnp_thread = Thread.new()
-	upnp_thread.start(_upnp.bind(udp.get_local_port()))
+	upnp_thread.start(_upnp.bind(local_port))
 	return true
 
 func close() -> void:
+	if io_thread:
+		io_mutex.lock()
+		io_run = false
+		io_mutex.unlock()
+		io_thread.wait_to_finish()
+		io_thread = null
+	io_in.clear()
+	io_out.clear()
 	if bound:
 		udp.close()
 		bound = false
 	if lan_bound:
 		lan.close()
 		lan_bound = false
+
+func _out(ip: String, port: int, bytes: PackedByteArray, log_error: bool = false) -> void:
+	io_mutex.lock()
+	io_out.append([ip, port, bytes, log_error])
+	io_mutex.unlock()
+
+func _io_loop() -> void:
+	while true:
+		io_mutex.lock()
+		var run := io_run
+		var out := io_out
+		io_out = []
+		io_mutex.unlock()
+		if not run:
+			return
+		for o in out:
+			udp.set_dest_address(o[0], o[1])
+			var err := udp.put_packet(o[2])
+			if err != OK and o[3] and not beacon_error_logged:
+				beacon_error_logged = true
+				print("[nx mp] lobby announcement to %s failed (error %d); searching players still find us by asking" % [o[0], err])
+		var got := []
+		while udp.get_available_packet_count() > 0:
+			var pkt := udp.get_packet()
+			got.append([false, pkt, udp.get_packet_ip(), udp.get_packet_port()])
+		while lan_bound and lan.get_available_packet_count() > 0:
+			var pkt := lan.get_packet()
+			got.append([true, pkt, lan.get_packet_ip(), lan.get_packet_port()])
+		if not got.is_empty():
+			io_mutex.lock()
+			io_in.append_array(got)
+			io_mutex.unlock()
+		OS.delay_msec(3)
 
 var bcast_cache: Array = []
 var bcast_cache_ms := -100000
@@ -177,7 +236,7 @@ func _broadcast_addresses() -> Array:
 
 func _beacon() -> PackedByteArray:
 	var b := _header(T_BEACON)
-	b.append_array(var_to_bytes({"code": lobby_code, "port": udp.get_local_port(), "members": members.size(),
+	b.append_array(var_to_bytes({"code": lobby_code, "port": local_port, "members": members.size(),
 			"limit": int(lobby_data.get("player_limit", "4"))}))
 	return b
 
@@ -226,8 +285,7 @@ func _stun_poll() -> void:
 			if ip != "" and not stun_done:
 				var req := PackedByteArray([0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42])
 				req.append_array(stun_tid)
-				udp.set_dest_address(ip, sl[1])
-				udp.put_packet(req)
+				_out(ip, sl[1], req)
 		IP.erase_resolve_item(sl[0])
 		stun_lookups.erase(sl)
 
@@ -290,7 +348,7 @@ func _fallback_code() -> void:
 		for a in IP.get_local_addresses():
 			if a.count(".") == 3 and not a.begins_with("127.") and not a.begins_with("169.254."):
 				public_ip = a
-				public_port = udp.get_local_port()
+				public_port = local_port
 				break
 		lobby_code = my_code()
 		print("[nx mp] no internet address found: LAN code %d" % lobby_code)
@@ -384,8 +442,7 @@ func _header(type: int) -> PackedByteArray:
 func _send_raw(ip: String, port: int, type: int, payload: PackedByteArray) -> void:
 	var b := _header(type)
 	b.append_array(payload)
-	udp.set_dest_address(ip, port)
-	udp.put_packet(b)
+	_out(ip, port, b)
 
 func _hello_payload() -> PackedByteArray:
 	return var_to_bytes({"name": my_name, "v": VERSION})
@@ -418,8 +475,7 @@ func _send_reliable(target: int, data: PackedByteArray, forwarded: bool) -> bool
 		var pkt := _header(T_DATA)
 		pkt.append_array(body)
 		p.out[p.send_seq] = [pkt, Time.get_ticks_msec()]
-		udp.set_dest_address(p.ip, p.port)
-		udp.put_packet(pkt)
+		_out(p.ip, p.port, pkt)
 		p.send_seq += 1
 		off += n
 		if last:
@@ -449,10 +505,18 @@ func poll() -> void:
 	var now := Time.get_ticks_msec()
 	var t0 := Time.get_ticks_usec()
 	addr_us = 0
-	while udp.get_available_packet_count() > 0:
-		var pkt := udp.get_packet()
-		var ip := udp.get_packet_ip()
-		var port := udp.get_packet_port()
+	io_mutex.lock()
+	var got := io_in
+	io_in = []
+	io_mutex.unlock()
+	var lan_got := []
+	for g in got:
+		if g[0]:
+			lan_got.append(g)
+			continue
+		var pkt: PackedByteArray = g[1]
+		var ip: String = g[2]
+		var port: int = g[3]
 		if pkt.size() >= 20 and pkt[0] == 0x01 and pkt[1] == 0x01:
 			_on_stun(pkt)
 			continue
@@ -462,13 +526,13 @@ func poll() -> void:
 
 	var t_recv := Time.get_ticks_usec()
 	# local network: lobby announcements in, ours out
-	while lan_bound and lan.get_available_packet_count() > 0:
-		var pkt := lan.get_packet()
-		var ip := lan.get_packet_ip()
+	for g in lan_got:
+		var pkt: PackedByteArray = g[1]
+		var ip: String = g[2]
 		if pkt.size() < 14 or pkt.decode_u32(0) != MAGIC or pkt[4] != VERSION:
 			continue
 		if pkt[5] == T_DISCOVER:
-			_answer_discover(pkt.decode_s64(6), lan.get_packet_port(), ip)
+			_answer_discover(pkt.decode_s64(6), g[3], ip)
 		elif pkt[5] == T_BEACON:
 			_on_beacon(pkt.decode_s64(6), pkt.slice(14), ip)
 	var t_lan := Time.get_ticks_usec()
@@ -478,18 +542,13 @@ func poll() -> void:
 		# the limited broadcast, and each local network's own broadcast address (some networks and network stacks drop
 		# 255.255.255.255; /24 assumed, the usual home, hotspot and Switch network)
 		for dest in _broadcast_addresses():
-			udp.set_dest_address(dest, LAN_PORT)
-			var err := udp.put_packet(b)
-			if err != OK and not beacon_error_logged:
-				beacon_error_logged = true
-				print("[nx mp] lobby announcement to %s failed (error %d); searching players still find us by asking" % [dest, err])
+			_out(dest, LAN_PORT, b, true)
 	var t_beacon := Time.get_ticks_usec()
 	if not is_host and now < discover_until_ms and now - last_discover_ms >= 1000:
 		last_discover_ms = now
 		var q := _header(T_DISCOVER)
 		for dest in _broadcast_addresses():
-			udp.set_dest_address(dest, LAN_PORT)
-			udp.put_packet(q)
+			_out(dest, LAN_PORT, q)
 	var t_disc := Time.get_ticks_usec()
 	_stun_poll()
 	if not stun_done and stun_tries < 3 and now - stun_sent_ms > 3000 and stun_lookups.is_empty():
@@ -519,8 +578,7 @@ func poll() -> void:
 		for seq in p.out.keys():
 			var e = p.out[seq]
 			if now - e[1] >= RESEND_MS:
-				udp.set_dest_address(p.ip, p.port)
-				udp.put_packet(e[0])
+				_out(p.ip, p.port, e[0])
 				e[1] = now
 		if now - p.pinged >= PING_MS:
 			p.pinged = now
@@ -545,8 +603,7 @@ func _on_beacon(sender: int, body: PackedByteArray, ip: String) -> void:
 # Someone searches for lobbies: answer it directly, to the socket it asked from.
 func _answer_discover(sender: int, port: int, ip: String) -> void:
 	if is_host and lobby_code != 0 and sender != my_id:
-		udp.set_dest_address(ip, port)
-		udp.put_packet(_beacon())
+		_out(ip, port, _beacon())
 
 func _on_packet(type: int, sender: int, body: PackedByteArray, ip: String, port: int) -> void:
 	if sender == my_id:
