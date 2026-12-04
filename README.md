@@ -2,8 +2,10 @@
 
 Buckshot Roulette (Godot 4.1) running natively on the Nintendo Switch, on a custom **deko3d** renderer: Godot's
 Compatibility renderer drawn straight through the Switch's own GPU API, with shaders compiled on the console.
-Without overclocking (handheld, stock clocks) it runs at **full 3D resolution around 50-60 fps** in most of the
-game with the frame-rate lock off; the default 30 fps lock keeps it perfectly steady.
+Measured at about **1 GHz CPU and 300 MHz GPU** (handheld stock clocks, no overclock), it runs at **full 3D
+resolution around 50-60 fps** in most of the game with the frame-rate lock off; the default 30 fps lock keeps it
+perfectly steady. Docked or overclocked consoles run faster: with higher clocks the single-player table should
+probably reach 60 fps.
 
 **No game content is included.** You need your own copy of the game ([Steam](https://store.steampowered.com/app/2835570/Buckshot_Roulette/), PC version 2.2.x).
 
