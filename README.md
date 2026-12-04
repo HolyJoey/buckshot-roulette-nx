@@ -26,7 +26,7 @@ browser; nothing is uploaded. Extract the zip to the root of your SD card and co
 Then:
 
 4. Launch **Buckshot Roulette** from the homebrew menu, opened through a game (hold **R** while starting any game).
-   The first start shows "Preparing shaders" for a few minutes (about 5); later starts skip it. It runs once more
+   The first start shows "Preparing shaders" for about 2 minutes; later starts skip it. It runs once more
    after you install a new version of the NRO.
 
 After a game update on Steam, build again: everyone you play with needs the same game version.

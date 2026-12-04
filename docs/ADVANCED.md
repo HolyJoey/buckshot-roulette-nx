@@ -145,7 +145,7 @@ Measured on a Switch OLED, handheld, stock clocks (GPU 307 MHz, no overclock), 3
   corridor with low lighting quality (36 without).
 - So the default 30 fps lock holds at full 3D resolution. Without the lock, dynamic resolution keeps the frame rate
   up where the game gets heavy.
-- First start: "Preparing shaders" for about 5 minutes (once per install of a new NRO).
+- First start: "Preparing shaders" for about 2 minutes (once per install of a new NRO; measured 88-98 s).
 
 ## Building
 

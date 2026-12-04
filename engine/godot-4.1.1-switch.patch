@@ -36,7 +36,7 @@ index d66e5f5..1e769b9 100644
  	GLES3::RenderTarget *rt = GLES3::TextureStorage::get_singleton()->get_render_target(p_render_target);
  
 diff --git a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_scene_gles3.cpp
-index e6e7dd6..c19b3eb 100644
+index e6e7dd6..0803adc 100644
 --- a/drivers/gles3/rasterizer_scene_gles3.cpp
 +++ b/drivers/gles3/rasterizer_scene_gles3.cpp
 @@ -64,35 +64,156 @@ uint32_t RasterizerSceneGLES3::geometry_instance_get_pair_mask() {
@@ -197,16 +197,16 @@ index e6e7dd6..c19b3eb 100644
 +			if (score[order[j]] > score[order[best]]) {
 +				best = j;
 +			}
- 		}
++		}
 +		SWAP(order[i], order[best]);
- 	}
++	}
 +	uint32_t used = keep;
 +	if (nx_light_threshold > 0.0f && used > 1) {
 +		const float cut = score[order[0]] * nx_light_threshold;
 +		while (used > 1 && score[order[used - 1]] < cut) {
 +			used--;
-+		}
-+	}
+ 		}
+ 	}
 +	for (uint32_t i = 0; i < used; i++) {
 +		r_lights.push_back(p_candidates[order[i]]);
 +	}
@@ -650,21 +650,7 @@ index e6e7dd6..c19b3eb 100644
  		if (inst->omni_light_count == 0) {
  			spec_constants |= SceneShaderGLES3::DISABLE_LIGHT_OMNI;
  		}
-@@ -2320,7 +2756,13 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
- 		}
- 
- 		if (prev_shader != shader || prev_variant != instance_variant || spec_constants != prev_spec_constants) {
-+#ifdef HORIZON_ENABLED
-+			nx_compile_owner = inst->nx_object_id;
-+#endif
- 			bool success = material_storage->shaders.scene_shader.version_bind_shader(shader->version, instance_variant, spec_constants);
-+#ifdef HORIZON_ENABLED
-+			nx_compile_owner = ObjectID();
-+#endif
- 			if (!success) {
- 				continue;
- 			}
-@@ -2660,6 +3102,11 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
+@@ -2660,6 +3096,11 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
  		global_defines += "\n#define MAX_LIGHT_DATA_STRUCTS " + itos(config->max_renderable_lights) + "\n";
  		global_defines += "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(MAX_DIRECTIONAL_LIGHTS) + "\n";
  		global_defines += "\n#define MAX_FORWARD_LIGHTS uint(" + itos(config->max_lights_per_object) + ")\n";
@@ -707,7 +693,7 @@ index 9709d6b..10cf1d0 100644
  		static_assert(sizeof(TonemapUBO) % 16 == 0, "Tonemap UBO size must be a multiple of 16 bytes");
  
 diff --git a/drivers/gles3/shader_gles3.cpp b/drivers/gles3/shader_gles3.cpp
-index 29e9ada..c8c19cb 100644
+index 29e9ada..db17e9e 100644
 --- a/drivers/gles3/shader_gles3.cpp
 +++ b/drivers/gles3/shader_gles3.cpp
 @@ -33,9 +33,12 @@
@@ -779,7 +765,7 @@ index 29e9ada..c8c19cb 100644
  	glLinkProgram(spec.id);
  
  	glGetProgramiv(spec.id, GL_LINK_STATUS, &status);
-@@ -592,6 +623,26 @@ bool ShaderGLES3::_load_from_cache(Version *p_version) {
+@@ -592,6 +623,21 @@ bool ShaderGLES3::_load_from_cache(Version *p_version) {
  #endif // WEB_ENABLED
  }
  
@@ -794,19 +780,14 @@ index 29e9ada..c8c19cb 100644
 +	if (const CharString *frag = p_version->code_sections.getptr(StringName("FRAGMENT"))) {
 +		u += " | frag: " + String::utf8(frag->get_data()).replace("\n", " ").replace("\t", "").substr(0, 120);
 +	}
-+	if (Object *o = ObjectDB::get_instance(nx_compile_owner)) {
-+		u = vformat("node %s (%s) | ", o->call("get_path"), o->get_class()) + u;
-+	}
 +	print_line(vformat("[nx shader] compiled %s variant %d spec 0x%x in %d ms | %s", name, p_variant, p_specialization, int(p_usec / 1000), u));
 +}
-+
-+ObjectID nx_compile_owner;
 +#endif
 +
  void ShaderGLES3::_save_to_cache(Version *p_version) {
  #ifdef WEB_ENABLED // not supported in webgl
  	return;
-@@ -671,6 +722,19 @@ void ShaderGLES3::_initialize_version(Version *p_version) {
+@@ -671,6 +717,19 @@ void ShaderGLES3::_initialize_version(Version *p_version) {
  		return;
  	}
  	p_version->variants.reserve(variant_count);
@@ -826,7 +807,7 @@ index 29e9ada..c8c19cb 100644
  	for (int i = 0; i < variant_count; i++) {
  		OAHashMap<uint64_t, Version::Specialization> variant;
  		p_version->variants.push_back(variant);
-@@ -678,6 +742,9 @@ void ShaderGLES3::_initialize_version(Version *p_version) {
+@@ -678,6 +737,9 @@ void ShaderGLES3::_initialize_version(Version *p_version) {
  		_compile_specialization(spec, i, p_version, specialization_default_mask);
  		p_version->variants[i].insert(specialization_default_mask, spec);
  	}
@@ -836,7 +817,7 @@ index 29e9ada..c8c19cb 100644
  	_save_to_cache(p_version);
  }
  
-@@ -704,6 +771,14 @@ void ShaderGLES3::version_set_code(RID p_version, const HashMap<String, String>
+@@ -704,6 +766,14 @@ void ShaderGLES3::version_set_code(RID p_version, const HashMap<String, String>
  	if (p_initialize) {
  		_initialize_version(version);
  	}
@@ -851,7 +832,7 @@ index 29e9ada..c8c19cb 100644
  }
  
  bool ShaderGLES3::version_is_valid(RID p_version) {
-@@ -774,6 +849,16 @@ void ShaderGLES3::initialize(const String &p_general_defines, int p_base_texture
+@@ -774,6 +844,16 @@ void ShaderGLES3::initialize(const String &p_general_defines, int p_base_texture
  
  void ShaderGLES3::set_shader_cache_dir(const String &p_dir) {
  	shader_cache_dir = p_dir;
@@ -869,7 +850,7 @@ index 29e9ada..c8c19cb 100644
  
  void ShaderGLES3::set_shader_cache_save_compressed(bool p_enable) {
 diff --git a/drivers/gles3/shader_gles3.h b/drivers/gles3/shader_gles3.h
-index c095c41..a6f65a5 100644
+index c095c41..6c08728 100644
 --- a/drivers/gles3/shader_gles3.h
 +++ b/drivers/gles3/shader_gles3.h
 @@ -40,6 +40,9 @@
@@ -882,19 +863,7 @@ index c095c41..a6f65a5 100644
  
  #ifdef GLES3_ENABLED
  
-@@ -53,6 +56,11 @@
- 
- #include <stdio.h>
- 
-+#ifdef HORIZON_ENABLED
-+// Switch port: the node whose draw is binding a scene shader (set around version_bind_shader), for the compile log.
-+extern ObjectID nx_compile_owner;
-+#endif
-+
- class ShaderGLES3 {
- public:
- 	struct TextureUniformData {
-@@ -171,6 +179,9 @@ private:
+@@ -171,6 +174,9 @@ private:
  	String _version_get_sha1(Version *p_version) const;
  	bool _load_from_cache(Version *p_version);
  	void _save_to_cache(Version *p_version);
@@ -904,7 +873,7 @@ index c095c41..a6f65a5 100644
  
  	const char **uniform_names = nullptr;
  	int uniform_count = 0;
-@@ -212,7 +223,13 @@ protected:
+@@ -212,7 +218,13 @@ protected:
  			} else {
  				// Compile on the spot
  				Version::Specialization s;
@@ -2812,10 +2781,10 @@ index 0000000..17af8e6
 +} // namespace dkgl
 diff --git a/platform/switch/dkgl/dkgl_core.cpp b/platform/switch/dkgl/dkgl_core.cpp
 new file mode 100644
-index 0000000..2fef56f
+index 0000000..cbe1e09
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_core.cpp
-@@ -0,0 +1,545 @@
+@@ -0,0 +1,538 @@
 +/**************************************************************************/
 +/*  dkgl_core.cpp                                                         */
 +/**************************************************************************/
@@ -3192,8 +3161,6 @@ index 0000000..2fef56f
 +		return false;
 +	}
 +	begin_frame_recording();
-+	gputime_init();
-+	gputime_frame_start();
 +	g.st.viewport[2] = g.st.scissor[2] = int(width);
 +	g.st.viewport[3] = g.st.scissor[3] = int(height);
 +	log("deko3d ready: %ux%u, %d frames in flight", width, height, FRAMES);
@@ -3253,15 +3220,13 @@ index 0000000..2fef56f
 +	if (ms >= HITCH_MS && frames_presented > 2 && (notable || now - last_logged_ns >= 1000000000ull)) {
 +		last_logged_ns = now;
 +		const Hitch &h = hitch;
-+		char gpu_line[512];
-+		gputime_format(gpu_line, sizeof(gpu_line));
 +		log("slow frame %u: %llu ms (before first draw %llu ms, of it game logic %llu ms; rendering %llu ms) | compiled %u programs in %llu ms, %u from cache | uploads %u (%llu KB) | new images %u (%llu KB) | "
 +			"buffer copies %u (%llu KB) | GPU waits %u (%llu ms) | mipmaps %u | draws %u | full barriers %u | waited for GPU %llu ms | "
-+			"last texture update %ux%u fmt 0x%x%s",
++			"last texture update %ux%u fmt 0x%x",
 +				frames_presented, (unsigned long long)ms, (unsigned long long)logic_ms, (unsigned long long)(nx_frame_tree_usec / 1000), (unsigned long long)render_ms, h.compiles, (unsigned long long)(h.compile_us / 1000), h.binaries, h.uploads,
 +				(unsigned long long)(h.upload_bytes >> 10), h.images, (unsigned long long)(h.image_bytes >> 10), h.renames,
 +				(unsigned long long)(h.rename_bytes >> 10), h.waits, (unsigned long long)(h.wait_us / 1000), h.mipmaps, stats.draws,
-+				h.full_barriers, (unsigned long long)(h.gpu_wait_us / 1000), h.last_update_w, h.last_update_h, h.last_update_fmt, gpu_line);
++				h.full_barriers, (unsigned long long)(h.gpu_wait_us / 1000), h.last_update_w, h.last_update_h, h.last_update_fmt);
 +	}
 +	nx_frame_tree_usec = 0;
 +	hitch = Hitch();
@@ -3271,7 +3236,6 @@ index 0000000..2fef56f
 +	if (dkQueueIsInErrorState(g.queue)) {
 +		log("GPU queue in error state after frame %u", frames_presented);
 +	}
-+	gputime_frame_end(); // before the stats reset (the mark keeps this frame's draw count)
 +	log_hitch(); // before the stats reset: uses this frame's draw count
 +	frames_presented++;
 +	g.frame_number = frames_presented;
@@ -3323,14 +3287,12 @@ index 0000000..2fef56f
 +			g.completed = g.frame_serial[g.frame];
 +		}
 +	}
-+	gputime_collect(g.frame);
 +	for (Allocation &a : g.deferred_free[g.frame]) {
 +		mem_free_now(a);
 +	}
 +	g.deferred_free[g.frame].clear();
 +	recycle_image_ids();
 +	begin_frame_recording();
-+	gputime_frame_start();
 +}
 +
 +void shutdown() {
@@ -4157,10 +4119,10 @@ index 0000000..f37287a
 +} // extern "C"
 diff --git a/platform/switch/dkgl/dkgl_feedback.cpp b/platform/switch/dkgl/dkgl_feedback.cpp
 new file mode 100644
-index 0000000..76d6c43
+index 0000000..1e1b212
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_feedback.cpp
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,176 @@
 +/**************************************************************************/
 +/*  dkgl_feedback.cpp                                                     */
 +/**************************************************************************/
@@ -4280,7 +4242,6 @@ index 0000000..76d6c43
 +			texture_count = std::max(texture_count, slot + 1);
 +		}
 +	}
-+	gputime_feedback();
 +	barrier_if_needed();
 +	// what earlier draws read from the output buffer (last frame's vertices) is done before it is overwritten
 +	dkCmdBufBarrier(g.cmd, DkBarrier_Primitives, 0);
@@ -4335,7 +4296,6 @@ index 0000000..76d6c43
 +	dkCmdBufDispatchCompute(g.cmd, (uint32_t(count) + FB_LOCAL_SIZE - 1) / FB_LOCAL_SIZE, 1, 1);
 +	g.need_barrier = true; // later draws read the output as vertices
 +	stats.feedback_dispatches++;
-+	gputime_after_feedback();
 +}
 +
 +} // namespace dkgl
@@ -5409,202 +5369,12 @@ index 0000000..bb6770c
 +int find_location(const Program &program, const std::string &name);
 +
 +} // namespace dkgl
-diff --git a/platform/switch/dkgl/dkgl_gputime.cpp b/platform/switch/dkgl/dkgl_gputime.cpp
-new file mode 100644
-index 0000000..f403de3
---- /dev/null
-+++ b/platform/switch/dkgl/dkgl_gputime.cpp
-@@ -0,0 +1,184 @@
-+/**************************************************************************/
-+/*  dkgl_gputime.cpp                                                      */
-+/**************************************************************************/
-+// Where the GPU spends a frame: a GPU timestamp is written at the frame start, at every render target change and
-+// around transform feedback (skinning) dispatches. When the frame's slot comes round again (its fence has passed) the
-+// times between the marks are summed per render target size and for skinning, and the slow-frame log line shows the
-+// result. The timestamps are taken at the end of the pipeline, so work that overlaps a target change counts towards
-+// the next segment; the totals are what matter.
-+#include "dkgl_internal.h"
-+
-+#include <algorithm>
-+#include <cstdio>
-+#include <cstring>
-+
-+namespace dkgl {
-+
-+namespace {
-+
-+constexpr uint32_t MAX_MARKS = 512;
-+
-+enum MarkKind : uint8_t {
-+	MARK_START,
-+	MARK_TARGET,
-+	MARK_FEEDBACK,
-+	MARK_END,
-+};
-+
-+struct Mark {
-+	MarkKind kind;
-+	uint16_t w, h;
-+	uint32_t draws; // stats.draws when the mark was recorded
-+};
-+
-+struct Slot {
-+	Mark marks[MAX_MARKS];
-+	uint32_t count = 0;
-+};
-+
-+DkMemBlock block = nullptr;
-+uint8_t *cpu = nullptr;
-+DkGpuAddr gpu = 0;
-+Slot slots[FRAMES];
-+bool resume_pending = false;
-+uint16_t cur_w = 0, cur_h = 0;
-+bool enabled = false;
-+
-+} // namespace
-+
-+GpuTimes gpu_times;
-+
-+void gputime_init() {
-+	DkMemBlockMaker m;
-+	dkMemBlockMakerDefaults(&m, g.device, (FRAMES * MAX_MARKS * 16 + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1));
-+	m.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-+	block = dkMemBlockCreate(&m);
-+	if (!block) {
-+		log("gpu times: no memory");
-+		return;
-+	}
-+	cpu = (uint8_t *)dkMemBlockGetCpuAddr(block);
-+	gpu = dkMemBlockGetGpuAddr(block);
-+	memset(cpu, 0, FRAMES * MAX_MARKS * 16);
-+	enabled = true;
-+}
-+
-+static void mark(MarkKind kind, uint16_t w, uint16_t h) {
-+	if (!enabled) {
-+		return;
-+	}
-+	Slot &s = slots[g.frame];
-+	if (s.count >= MAX_MARKS - 1 && kind != MARK_END) {
-+		return; // keep the last one for the frame end
-+	}
-+	if (s.count >= MAX_MARKS) {
-+		return;
-+	}
-+	const uint32_t i = s.count++;
-+	s.marks[i] = Mark{ kind, w, h, stats.draws };
-+	dkCmdBufReportCounter(g.cmd, DkCounter_Timestamp, gpu + DkGpuAddr((uint32_t(g.frame) * MAX_MARKS + i) * 16));
-+}
-+
-+void gputime_frame_start() {
-+	resume_pending = false;
-+	mark(MARK_START, 0, 0);
-+}
-+
-+void gputime_frame_end() {
-+	mark(MARK_END, 0, 0);
-+}
-+
-+void gputime_target(uint32_t w, uint32_t h) {
-+	cur_w = uint16_t(std::min<uint32_t>(w, 65535));
-+	cur_h = uint16_t(std::min<uint32_t>(h, 65535));
-+	resume_pending = false;
-+	mark(MARK_TARGET, cur_w, cur_h);
-+}
-+
-+void gputime_feedback() {
-+	resume_pending = false; // consecutive dispatches are one skinning segment
-+	mark(MARK_FEEDBACK, 0, 0);
-+}
-+
-+void gputime_after_feedback() {
-+	resume_pending = true;
-+}
-+
-+void gputime_draw() {
-+	if (resume_pending) {
-+		resume_pending = false;
-+		mark(MARK_TARGET, cur_w, cur_h);
-+	}
-+}
-+
-+// The slot's frame is finished (its fence passed): sum it up, then empty the slot for the frame about to be recorded.
-+void gputime_collect(int frame) {
-+	Slot &s = slots[frame];
-+	if (enabled && s.count >= 2 && s.marks[s.count - 1].kind == MARK_END) {
-+		const uint8_t *base = cpu + uint32_t(frame) * MAX_MARKS * 16;
-+		auto ts = [&](uint32_t i) {
-+			uint64_t v;
-+			memcpy(&v, base + i * 16 + 8, 8);
-+			return v;
-+		};
-+		GpuTimes t;
-+		const uint64_t t0 = ts(0), t1 = ts(s.count - 1);
-+		t.total_us = t1 > t0 ? uint32_t(dkTimestampToNs(t1 - t0) / 1000) : 0;
-+		for (uint32_t i = 0; i + 1 < s.count; i++) {
-+			const Mark &m = s.marks[i];
-+			const uint64_t a = ts(i), b = ts(i + 1);
-+			const uint32_t us = b > a ? uint32_t(dkTimestampToNs(b - a) / 1000) : 0;
-+			const uint32_t draws = s.marks[i + 1].draws - m.draws;
-+			if (m.kind == MARK_FEEDBACK) {
-+				t.feedback_us += us;
-+				t.feedback_runs++;
-+				continue;
-+			}
-+			if (m.kind == MARK_START) {
-+				t.start_us += us;
-+				continue;
-+			}
-+			// by target size
-+			uint32_t k = 0;
-+			while (k < t.target_count && !(t.targets[k].w == m.w && t.targets[k].h == m.h)) {
-+				k++;
-+			}
-+			if (k == t.target_count) {
-+				if (t.target_count == GpuTimes::MAX_TARGETS) {
-+					t.other_us += us;
-+					continue;
-+				}
-+				t.targets[k] = GpuTimes::Target{ m.w, m.h, 0, 0, 0 };
-+				t.target_count++;
-+			}
-+			t.targets[k].us += us;
-+			t.targets[k].segments++;
-+			t.targets[k].draws += draws;
-+		}
-+		std::sort(t.targets, t.targets + t.target_count, [](const GpuTimes::Target &x, const GpuTimes::Target &y) { return x.us > y.us; });
-+		t.valid = true;
-+		gpu_times = t;
-+	}
-+	s.count = 0;
-+}
-+
-+// "GPU 41.2 ms: 1280x720 25.0 ms (3 passes, 300 draws), skinning 3.1 ms (12), ..." (the largest first)
-+void gputime_format(char *out, size_t size) {
-+	const GpuTimes &t = gpu_times;
-+	if (!t.valid || size == 0) {
-+		if (size) {
-+			out[0] = 0;
-+		}
-+		return;
-+	}
-+	size_t n = (size_t)snprintf(out, size, " | GPU %.1f ms: skinning %.1f ms (%u)", t.total_us / 1000.0, t.feedback_us / 1000.0, t.feedback_runs);
-+	for (uint32_t i = 0; i < t.target_count && i < 8 && n < size; i++) {
-+		const GpuTimes::Target &g2 = t.targets[i];
-+		n += (size_t)snprintf(out + n, size - n, ", %ux%u %.1f ms (%u passes, %u draws)", g2.w, g2.h, g2.us / 1000.0, g2.segments, g2.draws);
-+	}
-+	if (n < size && (t.start_us >= 100 || t.other_us >= 100)) {
-+		snprintf(out + n, size - n, ", before the first target %.1f ms, other %.1f ms", t.start_us / 1000.0, t.other_us / 1000.0);
-+	}
-+}
-+
-+} // namespace dkgl
 diff --git a/platform/switch/dkgl/dkgl_internal.h b/platform/switch/dkgl/dkgl_internal.h
 new file mode 100644
-index 0000000..54742b5
+index 0000000..1cac350
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_internal.h
-@@ -0,0 +1,419 @@
+@@ -0,0 +1,396 @@
 +/**************************************************************************/
 +/*  dkgl_internal.h                                                       */
 +/**************************************************************************/
@@ -5942,29 +5712,6 @@ index 0000000..54742b5
 +	uint64_t first_draw_ns = 0; // the frame's first draw: before it the game's own logic ran, after it Godot rendered
 +};
 +extern Hitch hitch;
-+
-+// dkgl_gputime.cpp: GPU time per render target size and for skinning, for the slow-frame log line
-+struct GpuTimes {
-+	static constexpr uint32_t MAX_TARGETS = 12;
-+	struct Target {
-+		uint16_t w, h;
-+		uint32_t us, segments, draws;
-+	};
-+	bool valid = false;
-+	uint32_t total_us = 0, feedback_us = 0, feedback_runs = 0, start_us = 0, other_us = 0;
-+	Target targets[MAX_TARGETS];
-+	uint32_t target_count = 0;
-+};
-+extern GpuTimes gpu_times;
-+void gputime_init();
-+void gputime_frame_start();
-+void gputime_frame_end();
-+void gputime_target(uint32_t w, uint32_t h);
-+void gputime_feedback();
-+void gputime_after_feedback();
-+void gputime_draw();
-+void gputime_collect(int frame);
-+void gputime_format(char *out, size_t size);
 +
 +// dkgl_capture.cpp: one frame's render targets and blits, saved for diagnosis
 +bool capture_frame();
@@ -8049,10 +7796,10 @@ index 0000000..e10d0e7
 +} // namespace dkgl
 diff --git a/platform/switch/dkgl/dkgl_textures.cpp b/platform/switch/dkgl/dkgl_textures.cpp
 new file mode 100644
-index 0000000..c2ca978
+index 0000000..14ae6b7
 --- /dev/null
 +++ b/platform/switch/dkgl/dkgl_textures.cpp
-@@ -0,0 +1,1496 @@
+@@ -0,0 +1,1488 @@
 +/**************************************************************************/
 +/*  dkgl_textures.cpp                                                     */
 +/**************************************************************************/
@@ -8881,7 +8628,6 @@ index 0000000..c2ca978
 +
 +bool bind_draw_targets() {
 +	if (!g.targets_dirty) {
-+		gputime_draw();
 +		return true;
 +	}
 +	g.targets_dirty = false;
@@ -8957,13 +8703,6 @@ index 0000000..c2ca978
 +			bound_color_level = fb->color[a].level;
 +			bound_color_layer = fb->color[a].layer;
 +		}
-+	}
-+	if (!g.st.draw_fbo) {
-+		gputime_target(g.width, g.height);
-+	} else if (bound_color_texture) {
-+		gputime_target(level_dim(bound_color_texture->width, uint32_t(bound_color_level)), level_dim(bound_color_texture->height, uint32_t(bound_color_level)));
-+	} else {
-+		gputime_target(0, 0); // depth only
 +	}
 +	g.need_target_barrier = true;
 +	g.state_dirty = true; // the default framebuffer is drawn flipped: viewport, scissor and winding depend on the target
@@ -10564,49 +10303,6 @@ index 9a7f34d..5d562a7 100644
  	}
  
  	p_group->call_queue.flush(); // Flush messages also after processing (for potential deferred calls).
-diff --git a/servers/rendering/renderer_geometry_instance.h b/servers/rendering/renderer_geometry_instance.h
-index e4c8cb3..8d350f7 100644
---- a/servers/rendering/renderer_geometry_instance.h
-+++ b/servers/rendering/renderer_geometry_instance.h
-@@ -85,6 +85,9 @@ public:
- 	float depth = 0;
- 
- 	RID mesh_instance;
-+#ifdef HORIZON_ENABLED
-+	ObjectID nx_object_id; // Switch port: the node drawn, named when its shader compiles during play
-+#endif
- 
- 	Transform3D transform;
- 	bool mirror = false;
-diff --git a/servers/rendering/renderer_scene_cull.cpp b/servers/rendering/renderer_scene_cull.cpp
-index c5eabba..3bb97d2 100644
---- a/servers/rendering/renderer_scene_cull.cpp
-+++ b/servers/rendering/renderer_scene_cull.cpp
-@@ -639,6 +639,9 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
- 				geom->geometry_instance = scene_render->geometry_instance_create(p_base);
- 
- 				ERR_FAIL_NULL(geom->geometry_instance);
-+#ifdef HORIZON_ENABLED
-+				static_cast<RenderGeometryInstanceBase *>(geom->geometry_instance)->nx_object_id = instance->object_id;
-+#endif
- 
- 				geom->geometry_instance->set_skeleton(instance->skeleton);
- 				geom->geometry_instance->set_material_override(instance->material_override);
-@@ -917,6 +920,14 @@ void RendererSceneCull::instance_attach_object_instance_id(RID p_instance, Objec
- 	ERR_FAIL_COND(!instance);
- 
- 	instance->object_id = p_id;
-+#ifdef HORIZON_ENABLED
-+	if (instance->base_data && ((1 << instance->base_type) & RS::INSTANCE_GEOMETRY_MASK)) {
-+		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
-+		if (geom->geometry_instance) {
-+			static_cast<RenderGeometryInstanceBase *>(geom->geometry_instance)->nx_object_id = p_id;
-+		}
-+	}
-+#endif
- }
- 
- void RendererSceneCull::instance_set_blend_shape_weight(RID p_instance, int p_shape, float p_weight) {
 diff --git a/servers/rendering/shader_compiler.cpp b/servers/rendering/shader_compiler.cpp
 index 1515ed3..3e12a4a 100644
 --- a/servers/rendering/shader_compiler.cpp
