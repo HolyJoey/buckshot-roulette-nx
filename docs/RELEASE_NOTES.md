@@ -11,8 +11,10 @@ game (PC version 2.2.x).
 - `BuckshotRouletteNX-crossplay-mod-1.0.0.zip`: optional, for PC players who want to play online with Switch players
   (see its `README.txt`).
 
-Install steps are in the [README](../README.md#install): build the pack, copy the `switch` folder to the SD card and
-start Buckshot Roulette from the homebrew menu (opened through a game).
+The easiest way to install is the [builder website](https://holyjoey.github.io/buckshot-roulette-nx/): pick your
+game file and it makes one zip with everything, in your browser (nothing is uploaded). Or use the scripts from the
+first zip. Install steps are in the [README](../README.md#install): build the pack, copy the `switch` folder to the
+SD card and start Buckshot Roulette from the homebrew menu (opened through a game).
 
 ## What's in it
 

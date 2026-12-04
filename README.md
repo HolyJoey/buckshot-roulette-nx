@@ -11,7 +11,11 @@ probably reach 60 fps.
 
 ## Install
 
-You need [Python 3](https://www.python.org/downloads/) on your PC to build the game pack.
+**The easy way: the [builder website](https://holyjoey.github.io/buckshot-roulette-nx/).** Pick your game file
+(Steam: right-click Buckshot Roulette > Manage > Browse local files) and it makes one zip with everything, in your
+browser; nothing is uploaded. Extract the zip to the root of your SD card and continue at step 4.
+
+**Or with the scripts** (offline; needs [Python 3](https://www.python.org/downloads/)):
 
 1. Download `BuckshotRouletteNX-1.0.0.zip` from the [latest release](https://github.com/HolyJoey/buckshot-roulette-nx/releases/latest) and extract it on your PC.
 2. Build the game pack from your Steam copy. This also puts the game's own icon on the Switch program.
