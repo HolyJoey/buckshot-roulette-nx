@@ -12,7 +12,8 @@ Switch build of Godot 4.1.1 that runs the game's own pack:
   - Shaders: Godot's GLSL ES is converted to the GLSL that [uam](https://github.com/devkitPro/uam) takes and compiled on
     the console, with uam linked in as a library (`engine/uam-switch.patch`). Compiled programs are cached in
     `userdata/shader_cache/dkgl`.
-  - Transform feedback (used by the GPU particles) does not exist in deko3d; dkgl runs those shaders as compute.
+  - Transform feedback (used for skinning, blend shapes and GPU particles) does not exist in deko3d; dkgl runs those
+    shaders as compute.
   - Up to three frames in flight; resources freed while the GPU may still use them are released once it is done.
 - The game has its own controller mode (D-pad / A / B / X) and mouse mode; the engine adds a virtual mouse (right
   stick, ZR, touch) and swaps + and - so + opens the port menu.
@@ -24,8 +25,10 @@ Switch build of Godot 4.1.1 that runs the game's own pack:
     messages split into datagram-sized pieces, the host as hub; lobby codes = the host's address as 18 digits);
   - `nx/NxMenu.gd`: the port menu (+); it loads the scripts below;
   - `nx/NxCursor.gd`: draws the game's cursor;
-  - `nx/NxCompat.gd`: renderer workarounds (per-object fade, dark lights, merged screen filters);
-  - `nx/NxControls.gd`: the left stick works like the D-pad in the game's controller mode;
+  - `nx/NxCompat.gd`: renderer workarounds (per-object fade, dark lights, merged screen filters, the shotgun smoke
+    drawn unlit) and the multiplayer user picker;
+  - `nx/NxControls.gd`: the left stick works like the D-pad in the game's controller mode, and a lost controller
+    selection is put back on the current phase's button (single player and multiplayer);
   - `nx/NxWarmup.gd`: the first-start shader warm-up;
   - `nx/NxPreload.gd`: background scene loading and the "Loading..." text;
   - an `override.cfg` that registers these and selects the Compatibility renderer.
@@ -55,15 +58,16 @@ port hides the PC-only choices (windowed/fullscreen, and controller or mouse: th
   - 30 fps lock (on by default)
   - 3D render scale (default 100 %)
   - dynamic resolution (off by default; between the lowest 3D scale, default 75 %, and 100 %). Meant for playing
-    without the 30 lock.
+    without the 30 lock. A step down that does not make frames faster (where the CPU, not the GPU, is the limit) is
+    undone, and no step down is tried for 30 s.
   - sharpening
   - low lighting quality (on by default): no specular shine, noticeably faster in lamp-lit rooms
   - fps overlay (fps, average frame time, slowest frame in the last half second, 3D resolution)
 - **CONTROLS**: swap + and - (on: + opens this menu, - is the game's pause/exit; the engine swaps the buttons),
   left stick moves the selection like the D-pad (the game's own controller mode: D-pad / A / B / X / +),
   plus a controls overview.
-- **ONLINE**: this player's own multiplayer code, and "let a player in with their code" for a host whose router
-  does not open the port by itself.
+- **ONLINE**: the multiplayer name and "Choose user", this player's own multiplayer code, "let a player in with their
+  code" for a host whose router does not open the port by itself, and "My router forwards port 41950".
 
 Fixed renderer settings (measured on the Switch; no switch for them in the menu): 6 lights per object (the renderer
 keeps the brightest ones on each object), depth prepass on, 4x anisotropic filtering (the game's own), the game's
@@ -84,6 +88,10 @@ calls over UDP:
   answer straight to the asking player, for networks that drop broadcasts to the announcement port.
 - Messages are reliable and ordered (resent every 200 ms), split into pieces of 1100 bytes; the host relays between
   players. A player silent for 90 s counts as gone (a Switch loading a scene does not answer for a while).
+- All socket calls run on their own thread (a Switch socket call sometimes takes 30-250 ms, which stalled frames); it
+  polls every 3 ms while something is going on and every 30 ms otherwise.
+- A failed join says why (not a lobby code, no network, the host did not answer) instead of the game's "lobby no
+  longer exists".
 - Player name: on the Switch, a user's nickname. Started from the homebrew menu the game is usually not told which
   user is playing, so the first visit to the multiplayer lobby opens the system's user picker
   (`OS.execute("nx:select-user")` in the engine) and the choice is kept (`picked` in `nx_multiplayer.cfg`;
@@ -113,9 +121,11 @@ On the first start, `nx/NxWarmup.gd` reads the game's scenes as data (no game co
 skinned mesh, particle system and screen shader, and draws them off screen: with and without a light, once per
 distinct environment setup (fog, sky), because the renderer compiles a separate variant for each. What the multiplayer
 scenes draw gets extra passes with the match's environment and its light types (directional with the moon's cull
-mask, omni, spot), each surface on its layers from the scene, so the variants the match uses are ready. The compiled
-programs stay in the shader cache (`userdata`). It runs again only when the engine binary, the shader compiler
-version or "low lighting quality" change (delete `userdata/shader_cache` to force it).
+mask and without it, omni, spot), each surface on its layers from the scene, so the variants the match uses are
+ready. Particles stay a few frames (they are drawn only once processed), the unlit shotgun smoke is drawn too, and
+skies that scripts swap in (the multiplayer ending's) get a pass of their own. The compiled programs stay in the
+shader cache (`userdata`). It runs again only when the engine binary, the shader compiler version, the warm-up itself
+or "low lighting quality" change (delete `userdata/shader_cache` to force it).
 
 ## Renderer fixes
 
@@ -147,9 +157,10 @@ SD card. `nx/NxPreload.gd` loads the scenes the game can go to next on a worker 
 
 ## Performance
 
-Measured on a Switch OLED, handheld, stock clocks (GPU 307 MHz, no overclock), 3D scale 100 %, 30 fps lock off:
+Measured on a Switch OLED, handheld, stock clocks (CPU about 1 GHz, GPU 307 MHz, no overclock), 3D scale 100 %,
+30 fps lock off:
 
-- 60 fps in the bathroom, about 57 fps at the table, about 52 fps in the closest view of the waiver, 53 fps in the
+- 60 fps in the bathroom, 50-57 fps at the table (short hitches of 50-80 ms now and then), about 52 fps in the closest view of the waiver, 53 fps in the
   corridor with low lighting quality (36 without).
 - So the default 30 fps lock holds at full 3D resolution. Without the lock, dynamic resolution keeps the frame rate
   up where the game gets heavy.
@@ -159,7 +170,7 @@ Measured on a Switch OLED, handheld, stock clocks (GPU 307 MHz, no overclock), 3
 
 You need:
 
-- Godot 4.1.1-stable in `godot/`, with the engine patch applied:
+- Godot 4.1.1-stable in `godot/` (or anywhere, with `GODOT_DIR` pointing at it), with the engine patch applied:
   `git clone --depth 1 --branch 4.1.1-stable https://github.com/godotengine/godot.git godot`
   `git -C godot apply ../engine/godot-4.1.1-switch.patch`
 - uam built as a library (see [engine/README.md](../engine/README.md)), in a folder with `lib/libuam.a` and
@@ -185,7 +196,8 @@ tools/package_release.sh                                       # dist/BuckshotRo
 `SCONS_DIR`: the image has no SCons; unpack the SCons wheel from PyPI into a folder and pass it.
 
 `ICON=<256x256 jpg>` sets the homebrew-menu icon (default: devkitPro's standard icon). The game's own icon
-(`res://misc/icon1.png` in its pack) is game art: use it only for a personal build, never commit or ship it.
+(`res://misc/icon1.png` in its pack) is game art: use it only for a personal build, never commit or ship it. Build
+release NROs without `ICON`.
 
 **Windows:** devkitPro (devkitA64, libnx, deko3d) and Python 3 with SCons.
 

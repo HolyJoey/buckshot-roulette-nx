@@ -44,7 +44,7 @@ the single-player table should probably reach 60 fps with higher clocks.
 
 - **First start:** "Preparing shaders" takes about 2 minutes, again after every update of the NRO.
 - **Loading** takes a few seconds (about 4 s at the table, plus a short pause when you die and get revived).
-- **Single player at the table:** 50–55 fps with the 30 fps lock off, with occasional short hitches of 50–80 ms.
+- **Single player at the table:** 50–57 fps with the 30 fps lock off, with occasional short hitches of 50–80 ms.
   With the lock on (the default) it holds 30.
 - **Dynamic resolution** (+ > GRAPHICS) lowers the 3D resolution when frames run slow and raises it again when there
   is room. It helps where the graphics chip is the bottleneck. It is off by default.
