@@ -9,24 +9,16 @@ probably reach 60 fps.
 
 **No game content is included.** You need your own copy of the game ([Steam](https://store.steampowered.com/app/2835570/Buckshot_Roulette/), PC version 2.2.x).
 
-> Work in progress: there is no release yet.
-
 ## Install
 
-**The easy way: the [builder website](https://holyjoey.github.io/buckshot-roulette-nx/).** Pick your game file
-(Steam: right-click Buckshot Roulette > Manage > Browse local files) and it makes one zip with everything, in your
-browser; nothing is uploaded. Extract the zip to the root of your SD card and continue at step 4.
+You need [Python 3](https://www.python.org/downloads/) on your PC to build the game pack.
 
-**Or with the scripts** (offline; needs [Python 3](https://www.python.org/downloads/)):
 1. Download `BuckshotRouletteNX-1.0.0.zip` from the [latest release](https://github.com/HolyJoey/buckshot-roulette-nx/releases/latest) and extract it on your PC.
 2. Build the game pack from your Steam copy. This also puts the game's own icon on the Switch program.
    - Windows: run `build_pack.bat`. If the game is not in the default Steam folder, drag `Buckshot Roulette.exe` onto it.
    - Linux / macOS / Steam Deck: run `sh build_pack.sh`, or `sh build_pack.sh "/path/to/Buckshot Roulette.exe"`
      (the Linux Steam build works too: `.../Buckshot Roulette_linux/Buckshot Roulette.x86_64`).
 3. Copy the `switch` folder to the root of your SD card. This creates `sdmc:/switch/buckshot_roulette/`.
-
-Then:
-
 4. Launch **Buckshot Roulette** from the homebrew menu, opened through a game (hold **R** while starting any game).
    The first start shows "Preparing shaders" for about 2 minutes; later starts skip it. It runs once more
    after you install a new version of the NRO.

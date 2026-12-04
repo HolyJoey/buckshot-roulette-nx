@@ -1,4 +1,33 @@
-# Release notes (draft for v1.0.0)
+# Release notes v1.0.0
+
+The first release of Buckshot Roulette NX: Buckshot Roulette running natively on the Nintendo Switch (homebrew), on
+a custom deko3d renderer. **No game content is included:** you build the game pack from your own Steam copy of the
+game (PC version 2.2.x).
+
+## Downloads
+
+- `BuckshotRouletteNX-1.0.0.zip`: the Switch program (NRO) and the scripts that build the game pack from your Steam
+  copy (`build_pack.bat` for Windows, `build_pack.sh` for Linux, macOS and Steam Deck). Needs Python 3.
+- `BuckshotRouletteNX-crossplay-mod-1.0.0.zip`: optional, for PC players who want to play online with Switch players
+  (see its `README.txt`).
+
+Install steps are in the [README](../README.md#install): build the pack, copy the `switch` folder to the SD card and
+start Buckshot Roulette from the homebrew menu (opened through a game).
+
+## What's in it
+
+- **The whole game:** single player, double or nothing, and multiplayer.
+- **Full 3D resolution** at about 50-60 fps with the frame-rate lock off, measured at handheld stock clocks; the
+  default 30 fps lock keeps it steady. A one-time "Preparing shaders" step on the first start removes shader stutter.
+- **Controller and touch:** the game switches between them by itself; the right stick moves a cursor.
+- **Port menu (+):** 30 fps lock, 3D scale, dynamic resolution, sharpening, low lighting quality, fps display,
+  controller options and the online settings.
+- **Online multiplayer without any server:** host in MULTIPLAYER and share the 18-digit lobby code; players on the
+  same network find the lobby with SEARCH FOR LOBBIES. Routers are opened automatically (UPnP) where possible, by
+  exchanging codes otherwise, or by forwarding a port by hand.
+- **Your Switch user's name** in multiplayer: the first time you open MULTIPLAYER it asks which user is playing.
+- **Crossplay with PC** through the crossplay mod.
+- **Status Monitor** (SaltyNX) can show the frame rate.
 
 ## Known issues
 
