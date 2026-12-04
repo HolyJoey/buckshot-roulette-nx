@@ -435,7 +435,7 @@ var lbl_mp_status: Label
 func _build_online_tab():
 	var o := _page("ONLINE")
 	var help := Label.new()
-	help.text = "Not needed to play: host and join in MULTIPLAYER in the main menu\n(host: COPY LOBBY ID shows your code; others: JOIN WITH PASTED ID).\nThe options below are only for when someone cannot join."
+	help.text = "Host and join in MULTIPLAYER in the main menu\n(host: COPY LOBBY ID shows your code; others: JOIN WITH PASTED ID).\nPlayer from another network can't join? Many routers need this every time:\nthey send you their code (Show my code), you enter it below, then they join."
 	help.modulate = Color(0.8, 0.8, 0.8)
 	o.add_child(help)
 	var name_btn: Button = null

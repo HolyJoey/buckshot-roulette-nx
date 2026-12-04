@@ -63,13 +63,17 @@ Up to 4 players, online through codes (no Steam account, no server) or on the sa
 Your name in the lobby: the first time you open MULTIPLAYER on the Switch, it asks which user is playing and uses
 that user's nickname. Change it later under **+ > ONLINE > Choose user**.
 
-**If someone can't join (optional)**
+**If someone can't join**
 
-The **+ > ONLINE** page is not needed to play: hosting and joining happen in MULTIPLAYER in the main menu. Its
-extra steps are only for when a player cannot get into a lobby.
+Hosting and joining happen in MULTIPLAYER in the main menu. Whether a player from another network gets in with just
+the code depends on the host's router: it has to open the port by itself (UPnP). Many routers don't (UPnP is often
+off), and then every player joining from outside the host's home network needs one extra step, every time:
 
-If someone cannot get in: they open **+ > ONLINE > Show my code**, the host enters that code under
-**+ > ONLINE > Host: let a player in with their code**, and they join again within a minute.
+1. The player opens **+ > ONLINE > Show my code** and sends that code to the host.
+2. The host enters it under **+ > ONLINE > Host: let a player in with their code**.
+3. The player joins the host's lobby within a minute (after the host entered the code, not before).
+
+Players on the same network as the host never need this (see LAN below).
 
 The host's router is asked to open the port automatically (UPnP); otherwise both routers are opened by sending to
 each other (hole punching). Very strict or shared connections (some mobile and fibre providers) cannot connect.
