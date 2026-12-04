@@ -74,6 +74,7 @@ func _unlit_smoke(n: Node):
 	m.albedo_color = Color(c.r * SMOKE_TINT.r, c.g * SMOKE_TINT.g, c.b * SMOKE_TINT.b, c.a)
 
 const LOBBY_UI := "res://multiplayer/scripts/global scripts/MP_LobbyUI.gd"
+var user_asked := false # the Switch user picker was shown this session
 
 func _on_node_added(n: Node):
 	_unlit_smoke(n)
@@ -83,10 +84,12 @@ func _on_node_added(n: Node):
 		return
 	var sc = n.get_script()
 	if sc and sc.resource_path == LOBBY_UI:
-		# Switch with several users: ask once which one is playing, for the multiplayer name (+ menu changes it)
+		# Switch with several users: ask once which one is playing, for the multiplayer name (+ menu changes it).
+		# Once per session even when cancelled; shown after the lobby scene is built (the picker blocks).
 		var st = get_node_or_null("/root/Steam")
-		if st and st.has_method("nx_needs_user") and st.nx_needs_user():
-			st.nx_pick_user()
+		if !user_asked and st and st.has_method("nx_needs_user") and st.nx_needs_user():
+			user_asked = true
+			st.nx_pick_user.call_deferred()
 	if n is GeometryInstance3D:
 		_collect_materials(n)
 	if n is CanvasItem and n.material is ShaderMaterial and (n.get_parent() is BackBufferCopy or _reads_screen(n.material)):

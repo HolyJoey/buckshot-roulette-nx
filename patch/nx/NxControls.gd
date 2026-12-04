@@ -67,6 +67,10 @@ func _process(delta):
 func _ensure_focus():
 	var cursors := _find_scripts("CursorManager.gd") + _find_scripts("MP_CursorManager.gd")
 	var active := cursors.any(func(c): return c.controller_active)
+	if !active and _refresh_found():
+		# multiplayer adds the players' own cursor managers after the scene starts: the active one may be new
+		cursors = _find_scripts("CursorManager.gd") + _find_scripts("MP_CursorManager.gd")
+		active = cursors.any(func(c): return c.controller_active)
 	if OS.get_environment("NX_DEBUG_FOCUS") == "1":
 		var fo := get_viewport().gui_get_focus_owner()
 		print("[nx focus] cursors=%d active=%s focus=%s visible=%s" % [cursors.size(), active, fo, fo.is_visible_in_tree() if fo else "-"])

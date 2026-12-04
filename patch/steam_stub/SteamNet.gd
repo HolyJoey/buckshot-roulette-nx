@@ -66,6 +66,7 @@ var io_mutex := Mutex.new()
 var io_run := false
 var io_in := [] # received: [from the lobby announcement socket, bytes, ip, port]
 var io_out := [] # to send: [ip, port, bytes, log an error]
+var io_idle := true # nothing going on (no lobby, no peers, no search): the thread polls less often
 var local_port := 0 # the game socket's own port
 
 # Peers by id: {ip, port, next_send_seq, next_recv_seq, out: {seq: [bytes, last_ms]}, in_buf: {seq: [flags, bytes]},
@@ -190,17 +191,18 @@ func _io_loop() -> void:
 	while true:
 		io_mutex.lock()
 		var run := io_run
+		var idle := io_idle
 		var out := io_out
 		io_out = []
 		io_mutex.unlock()
-		if not run:
-			return
-		for o in out:
+		for o in out: # also when stopping: a LEAVE queued just before close() still goes out
 			udp.set_dest_address(o[0], o[1])
 			var err := udp.put_packet(o[2])
 			if err != OK and o[3] and not beacon_error_logged:
 				beacon_error_logged = true
 				print("[nx mp] lobby announcement to %s failed (error %d); searching players still find us by asking" % [o[0], err])
+		if not run:
+			return
 		var got := []
 		while udp.get_available_packet_count() > 0:
 			var pkt := udp.get_packet()
@@ -212,7 +214,7 @@ func _io_loop() -> void:
 			io_mutex.lock()
 			io_in.append_array(got)
 			io_mutex.unlock()
-		OS.delay_msec(3)
+		OS.delay_msec(30 if idle else 3)
 
 var bcast_cache: Array = []
 var bcast_cache_ms := -100000
@@ -494,7 +496,11 @@ func poll() -> void:
 	if not bound:
 		return
 	var now := Time.get_ticks_msec()
+	# idle: no lobby or player, nothing searched, joined or punched, and the address lookup finished (or gave up)
+	var idle := peers.is_empty() and not is_host and joining_code == 0 and punch_targets.is_empty() \
+			and now >= discover_until_ms and (stun_done or stun_tries >= 3)
 	io_mutex.lock()
+	io_idle = idle
 	var got := io_in
 	io_in = []
 	io_mutex.unlock()

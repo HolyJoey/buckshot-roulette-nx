@@ -207,6 +207,12 @@ def main():
                 new = new.replace(SCENE_CHANGE, SCENE_CHANGE_NX)
             if new != code:
                 extra[e.path] = new
+        # every file with edits must be in the game (the website builder checks the same): a moved shader would
+        # otherwise be packed without its fix
+        found = {e.path for e in entries}
+        missing = [p for p in SCRIPT_EDITS if p not in found]
+        if missing:
+            sys.exit("unexpected game version: missing " + ", ".join(missing))
         items = [(e.path, (f, e.offset, e.size, e.md5)) for e in entries if e.path not in extra]
         items += list(extra.items())
         count = write_pck(dst, version[1:], items)

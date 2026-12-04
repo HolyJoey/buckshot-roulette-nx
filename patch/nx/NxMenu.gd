@@ -441,12 +441,12 @@ func _build_online_tab():
 	var name_btn: Button = null
 	var stn = get_node_or_null("/root/Steam")
 	if OS.get_name() == "Switch" and stn and stn.has_method("nx_pick_user"):
-		var lbl_name := Label.new()
-		lbl_name.text = "Your name: %s" % stn.getPersonaName()
+		lbl_name = Label.new()
 		o.add_child(lbl_name)
 		name_btn = _button(o, "Choose user (your multiplayer name)", func():
 			if stn.nx_pick_user():
-				lbl_name.text = "Your name: %s (from the next lobby on)" % stn.getPersonaName())
+				name_changed = true
+				_refresh_online())
 	lbl_mycode = Label.new()
 	o.add_child(lbl_mycode)
 	first_focus[2] = _button(o, "Show my code", func():
@@ -489,10 +489,15 @@ func _build_online_tab():
 	o.add_child(lbl_mp_status)
 	_refresh_online()
 
+var lbl_name: Label
+var name_changed := false # picked here: in use from the next lobby on
 func _refresh_online():
 	if lbl_mycode == null:
 		return
 	var st = get_node_or_null("/root/Steam")
+	if lbl_name and st:
+		# refreshed on every opening: the lobby's own prompt may have picked a user since
+		lbl_name.text = "Your name: %s%s" % [st.getPersonaName(), " (from the next lobby on)" if name_changed else ""]
 	var code: int = st.nx_my_code() if st and st.has_method("nx_my_code") else 0
 	lbl_mycode.text = "Your code: %s" % (str(code) if code > 0 else "(tap Show my code)")
 
@@ -666,7 +671,9 @@ func _process(delta):
 		return # a scale change itself costs a slow frame or two (new 3D buffers): not a sign the new scale is too heavy
 	if check_at >= 0.0 and now >= check_at:
 		check_at = -1.0
-		if ms_value > check_ms * 0.97:
+		# no gain: not 3 % faster, and still missing the target (with the 30 fps lock frames never go below 33.3 ms,
+		# so a step that ends the missed frames counts as a gain even when the average barely moves)
+		if ms_value > check_ms * 0.97 and ms_value > target * 1000.0 * 1.03:
 			if verbose:
 				print("[nx menu] dynamic 3D scale: %.1f ms before, %.1f ms after the step down: no gain, back up" % [check_ms, ms_value])
 			_step(1)

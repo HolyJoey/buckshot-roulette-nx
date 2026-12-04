@@ -54,6 +54,7 @@ var real_steam: Object = null # GodotSteam, when this runs as the PC crossplay m
 var my_id := 0
 var my_name := ""
 var picked_name := ""
+var hand_name := false # the name in nx_multiplayer.cfg was changed by hand: it stays
 var lobby_id := 0
 var forced_port := false
 
@@ -89,13 +90,14 @@ func _init() -> void:
 		cfg.save(path)
 	# On a Switch: the profile's nickname (read by the engine at start), unless the name in the file was changed by
 	# hand. Not stored, so a different user or a renamed profile shows up as such.
-	# The user picked in the Switch's user picker (stored) comes first; a homebrew program is usually not told who
-	# started it.
+	# A homebrew program is usually not told who started it: then the user picked in the Switch's user picker (stored)
+	# is used. When the engine does know the user, that user comes first (another user may have picked before).
 	picked_name = String(cfg.get_value("mp", "picked", ""))
 	var profile := String(ProjectSettings.get_setting("nx/profile_name", "")).strip_edges()
-	if picked_name != "":
+	if profile == "":
 		profile = picked_name
-	if profile != "" and my_name == "Player %04d" % (my_id % 10000):
+	hand_name = my_name != "Player %04d" % (my_id % 10000)
+	if profile != "" and !hand_name:
 		my_name = profile
 	net = load((get_script() as Script).resource_path.get_base_dir().path_join("SteamNet.gd")).new(my_id, my_name)
 	net.forced_port = forced_port
@@ -123,6 +125,8 @@ func nx_pick_user() -> bool:
 	cfg.load("user://nx_multiplayer.cfg")
 	cfg.set_value("mp", "picked", picked_name)
 	cfg.save("user://nx_multiplayer.cfg")
+	if hand_name:
+		return true # stored for later; the hand-typed name stays in use
 	my_name = picked_name
 	net.my_name = picked_name
 	var gs = get_node_or_null("/root/GlobalSteam")
