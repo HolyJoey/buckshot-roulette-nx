@@ -128,7 +128,15 @@ PC) in ways the engine patch corrects:
   in the bathroom and on the club walkway (measured with the same views in both renderers).
 - The multiplayer lobby's VHS filter takes `pow()` of a slightly negative number for 1.5 s of every 3 s. PC drivers
   return the cube; the Switch's GPU returns NaN and the whole screen went black. The pack builder writes the cube out
-  (`make_switch_pck.py`, `vhs_shader.gdshader`).
+  (`make_switch_pck.py`, `vhs_shader.gdshader`). The same filter's output is 1.5x brighter: the green lobby text was
+  hard to read, OLED screens especially.
+- The multiplayer ending's sky was a dark night sky instead of a blue day. Its environment dims the sky to 26 % and
+  brightens the whole image again with the environment adjustments. The OpenGL renderer applied the 26 % before
+  converting the sky to linear light (leaving about 5 %) and left the adjustments off the sky. The visible sky now
+  converts first and gets the adjustments (`sky.glsl`); the radiance map that lights the scene is unchanged.
+- That sky's clouds are value noise hashed with 32-bit integer overflow; on the Switch they came out as scattered
+  blotches. The pack builder swaps in a float hash, and writes the moon's `pow()` of a possibly negative number as a
+  product (`make_switch_pck.py`, `mp_shader_sky.gdshader`).
 
 ## Scene loading
 

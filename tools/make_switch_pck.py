@@ -77,6 +77,53 @@ SCRIPT_EDITS = {
          b"    // Switch port: 1.5x brighter, the green lobby text was hard to read (OLED especially)\n"
          b"    final.rgb = (yiq2rgb(vec3(y, i, q)) - k * k * k) * 1.5;"),
     ],
+    # The multiplayer ending's sky. Its clouds are value noise hashed with 32-bit integer overflow (FastNoiseLite); on the
+    # Switch that came out as scattered blotches instead of clouds. The same value noise with a float hash (any GPU).
+    # The moon's pow() of a possibly negative number is NaN on the Switch: written as a product.
+    "res://multiplayer/misc/mp_shader_sky.gdshader": [
+        (b"\tfloat val_coord( int seed, int x_primed, int y_primed )\n"
+         b"\t{\n"
+         b"\t    int hash = hash( seed, x_primed, y_primed );\n"
+         b"\t    hash *= hash;\n"
+         b"\t    hash ^= hash << 19;\n"
+         b"\t    return float( hash ) * ( 1.0 / 2147483648.0 );\n"
+         b"\t}\n",
+         b"\t// Switch port: float hash instead of the integer one (make_switch_pck.py), value in [-1, 1)\n"
+         b"\tfloat val_coord( int seed, float x_cell, float y_cell )\n"
+         b"\t{\n"
+         b"\t    vec3 p3 = fract( vec3( x_cell, y_cell, float( seed ) * 17.0 + 0.5 ) * vec3( 0.1031, 0.1030, 0.0973 ));\n"
+         b"\t    p3 += dot( p3, p3.yzx + 33.33 );\n"
+         b"\t    return fract(( p3.x + p3.y ) * p3.z ) * 2.0 - 1.0;\n"
+         b"\t}\n"),
+        (b"\t    int x1 = int( floor( x ));\n"
+         b"\t    int y1 = int( floor( y ));\n"
+         b"\n"
+         b"\t    float xs = x - float( x1 );\n"
+         b"\t    float ys = y - float( y1 );\n"
+         b"\n"
+         b"\t    x1 *= PRIME_X;\n"
+         b"\t    y1 *= PRIME_Y;\n"
+         b"\t    int x0 = x1 - PRIME_X;\n"
+         b"\t    int y0 = y1 - PRIME_Y;\n"
+         b"\t    int x2 = x1 + PRIME_X;\n"
+         b"\t    int y2 = y1 + PRIME_Y;\n"
+         b"\t    int x3 = x1 + ( PRIME_X << 1 );\n"
+         b"\t    int y3 = y1 + ( PRIME_Y << 1 );\n",
+         b"\t    float x1 = floor( x );\n"
+         b"\t    float y1 = floor( y );\n"
+         b"\n"
+         b"\t    float xs = x - x1;\n"
+         b"\t    float ys = y - y1;\n"
+         b"\n"
+         b"\t    float x0 = x1 - 1.0;\n"
+         b"\t    float y0 = y1 - 1.0;\n"
+         b"\t    float x2 = x1 + 1.0;\n"
+         b"\t    float y2 = y1 + 1.0;\n"
+         b"\t    float x3 = x1 + 2.0;\n"
+         b"\t    float y3 = y1 + 2.0;\n"),
+        (b"pow( radius, 2 );", b"radius * radius;"),
+        (b"float h = pow( b, 2 ) - c;", b"float h = b * b - c;"),
+    ],
 }
 
 

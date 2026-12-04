@@ -946,20 +946,39 @@ index aa68feb..05130be 100644
  #endif //!MODE_RENDER_DEPTH
  }
 diff --git a/drivers/gles3/shaders/sky.glsl b/drivers/gles3/shaders/sky.glsl
-index 191d873..a05d2f4 100644
+index 191d873..573939b 100644
 --- a/drivers/gles3/shaders/sky.glsl
 +++ b/drivers/gles3/shaders/sky.glsl
-@@ -199,9 +199,11 @@ void main() {
+@@ -195,13 +195,30 @@ void main() {
+ 
+ 	}
+ 
++#ifdef USE_CUBEMAP_PASS
+ 	color *= luminance_multiplier;
  
  	// Convert to Linear for tonemapping so color matches scene shader better
  	color = srgb_to_linear(color);
 -	color *= exposure;
 -	color = apply_tonemapping(color, white);
 -	color = linear_to_srgb(color);
++#else
++	// Switch port: the visible sky gets its energy multiplier in linear light, as in Forward+ (multiplied before the
++	// conversion, the multiplayer ending's 0.26 became about 0.05: a dark night sky instead of a blue day). The radiance
++	// cubemap (ambient light and reflections) keeps the order it had, so lighting stays as it was.
++	color = srgb_to_linear(color);
++	color *= luminance_multiplier;
++#endif
 +	if (nx_linear_out == 0) { // else: tonemapped when the 3D image is resolved
 +		color *= exposure;
 +		color = apply_tonemapping(color, white);
 +		color = linear_to_srgb(color);
++#ifndef USE_CUBEMAP_PASS
++		// Environment adjustments (brightness, contrast, saturation) as on the 3D objects (scene.glsl): the multiplayer
++		// ending's sky is dimmed to 26 % and brightened again by them; without, it was a dark night sky (Switch port).
++		if (nx_bcs.w > 0.5) {
++			color = apply_bcs(color, nx_bcs.xyz);
++		}
++#endif
 +	}
  
  #ifdef USE_BCS
