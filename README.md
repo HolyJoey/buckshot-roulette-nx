@@ -11,23 +11,18 @@ probably reach 60 fps.
 
 ## Install
 
-**The easy way: the [builder website](https://holyjoey.github.io/buckshot-roulette-nx/).** Pick your game file
-(Steam: right-click Buckshot Roulette > Manage > Browse local files) and it makes one zip with everything, in your
-browser; nothing is uploaded. Extract the zip to the root of your SD card and continue at step 4.
-
-**Or with the scripts** (offline; needs [Python 3](https://www.python.org/downloads/)):
-
-1. Download `BuckshotRouletteNX-1.0.0.zip` from the [latest release](https://github.com/HolyJoey/buckshot-roulette-nx/releases/latest) and extract it on your PC.
-2. Build the game pack from your Steam copy. This also puts the game's own icon on the Switch program.
-   - Windows: run `build_pack.bat`. If the game is not in the default Steam folder, drag `Buckshot Roulette.exe` onto it.
-   - Linux / macOS / Steam Deck: run `sh build_pack.sh`, or `sh build_pack.sh "/path/to/Buckshot Roulette.exe"`
-     (the Linux Steam build works too: `.../Buckshot Roulette_linux/Buckshot Roulette.x86_64`).
-3. Copy the `switch` folder to the root of your SD card. This creates `sdmc:/switch/buckshot_roulette/`.
+1. Open the **[builder website](https://holyjoey.github.io/buckshot-roulette-nx/)** on your PC or Steam Deck.
+2. Pick your game file (Steam: right-click Buckshot Roulette > Manage > Browse local files). The site builds one zip
+   with everything, in your browser; nothing is uploaded.
+3. Extract the zip to the root of your SD card. This creates `sdmc:/switch/buckshot_roulette/`.
 4. Launch **Buckshot Roulette** from the homebrew menu, opened through a game (hold **R** while starting any game).
    The first start shows "Preparing shaders" for about 2 minutes; later starts skip it. It runs once more
-   after you install a new version of the NRO.
+   after you install a new version.
 
 After a game update on Steam, build again: everyone you play with needs the same game version.
+
+Rather build offline? The release zip has scripts for that: see
+[Building the pack offline](docs/ADVANCED.md#building-the-pack-offline).
 
 ## Controls
 

@@ -6,15 +6,16 @@ game (PC version 2.2.x).
 
 ## Downloads
 
-- `BuckshotRouletteNX-1.0.0.zip`: the Switch program (NRO) and the scripts that build the game pack from your Steam
-  copy (`build_pack.bat` for Windows, `build_pack.sh` for Linux, macOS and Steam Deck). Needs Python 3.
+- `BuckshotRouletteNX-1.0.0.zip`: for building offline: the Switch program (NRO) and the scripts that build the game
+  pack from your Steam copy (`build_pack.bat` for Windows, `build_pack.sh` for Linux, macOS and Steam Deck). Needs
+  Python 3. Not needed when you use the website.
 - `BuckshotRouletteNX-crossplay-mod-1.0.0.zip`: optional, for PC players who want to play online with Switch players
   (see its `README.txt`).
 
-The easiest way to install is the [builder website](https://holyjoey.github.io/buckshot-roulette-nx/): pick your
-game file and it makes one zip with everything, in your browser (nothing is uploaded). Or use the scripts from the
-first zip. Install steps are in the [README](../README.md#install): build the pack, copy the `switch` folder to the
-SD card and start Buckshot Roulette from the homebrew menu (opened through a game).
+Install with the [builder website](https://holyjoey.github.io/buckshot-roulette-nx/): pick your game file and it
+makes one zip with everything, in your browser (nothing is uploaded); see the [README](../README.md#install). To build
+offline instead, use the scripts in the first zip
+([Building the pack offline](ADVANCED.md#building-the-pack-offline)).
 
 ## What's in it
 

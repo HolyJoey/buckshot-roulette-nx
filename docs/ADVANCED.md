@@ -33,6 +33,20 @@ Switch build of Godot 4.1.1 that runs the game's own pack:
   - `nx/NxPreload.gd`: background scene loading and the "Loading..." text;
   - an `override.cfg` that registers these and selects the Compatibility renderer.
 
+## Building the pack offline
+
+The [builder website](https://holyjoey.github.io/buckshot-roulette-nx/) is the easy way. The same pack can be built
+with the scripts from the release (needs [Python 3](https://www.python.org/downloads/)):
+
+1. Download `BuckshotRouletteNX-1.0.0.zip` from the
+   [latest release](https://github.com/HolyJoey/buckshot-roulette-nx/releases/latest) and extract it on your PC.
+2. Build the game pack from your Steam copy. This also puts the game's own icon on the Switch program.
+   - Windows: run `build_pack.bat`. If the game is not in the default Steam folder, drag `Buckshot Roulette.exe` onto
+     it.
+   - Linux / macOS / Steam Deck: run `sh build_pack.sh`, or `sh build_pack.sh "/path/to/Buckshot Roulette.exe"`
+     (the Linux Steam build works too: `.../Buckshot Roulette_linux/Buckshot Roulette.x86_64`).
+3. Copy the `switch` folder to the root of your SD card, then continue at step 4 of the README's install.
+
 ## SD layout
 
 ```
