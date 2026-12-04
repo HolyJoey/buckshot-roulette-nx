@@ -199,7 +199,7 @@ powershell -File ../tools/package_release.ps1               # dist/BuckshotRoule
 The pack tools (`make_switch_pck.py`, `make_nx_patch.py`, `pck_extract.py`) share `tools/pcklib.py`, which reads and
 writes Godot 4 packs (standalone or embedded in an executable); releases ship it next to `make_switch_pck.py`.
 
-`tools/make_nx_patch.py` builds `nx_patch.pck` from `patch/nx`. Copy it next to the NRO to test script changes
+`tools/make_nx_patch.py` builds `nx_patch.pck` from `patch/nx` and `patch/steam_stub`. Copy it next to the NRO to test script changes
 without rebuilding the whole pack.
 
 The release NRO carries no game art. `tools/nro_icon.py` (called by `make_switch_pck.py --icon-nro`, so by

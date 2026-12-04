@@ -397,12 +397,6 @@ func set_lobby_data(key: String, value: String) -> void:
 	if is_host:
 		_broadcast_ctrl(T_LOBBYDATA, var_to_bytes(lobby_data))
 
-func name_of(id: int) -> String:
-	for m in members:
-		if m.id == id:
-			return m.name
-	return "Player"
-
 # ---------------------------------------------------------------- messages for the game
 
 func send(target: int, data: PackedByteArray) -> bool:
