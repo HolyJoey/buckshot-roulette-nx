@@ -3,7 +3,7 @@
 # No devkitPro install on the host is needed; podman (or docker: CONTAINER=docker) is.
 #
 # Needs:
-#   godot/                  Godot 4.1.1-stable with engine/godot-4.1.1-switch.patch applied
+#   $GODOT_DIR              Godot 4.1.1-stable with engine/godot-4.1.1-switch.patch applied; default godot/
 #   $DKGL_PKG               uam built as a library (engine/README.md): lib/libuam.a + include/uam_lib.h; default ../deko-pkg
 #   $SCONS_DIR              a directory containing the SCons package (e.g. the unpacked SCons wheel); the image has none
 #   image                   default docker.io/devkitpro/devkita64 (has deko3d); IMAGE=... for another one
@@ -21,15 +21,16 @@ DKGL_PKG="$(cd "${DKGL_PKG:-$ROOT/../deko-pkg}" && pwd)"
 JOBS="${JOBS:-$(nproc)}"
 [ -f "$DKGL_PKG/lib/libuam.a" ] || { echo "no lib/libuam.a in $DKGL_PKG (see engine/README.md)"; exit 1; }
 [ -n "${SCONS_DIR:-}" ] || { echo "set SCONS_DIR to a folder containing the SCons package"; exit 1; }
-MOUNTS=(-v "$ROOT:/src:z" -v "$DKGL_PKG:/deko-pkg:ro,z" -v "$(cd "$SCONS_DIR" && pwd):/scons:ro,z")
+GODOT_DIR="$(cd "${GODOT_DIR:-$ROOT/godot}" && pwd)"
+[ -f "$GODOT_DIR/platform/switch/dkgl/dkgl_core.cpp" ] || { echo "$GODOT_DIR is not a patched Godot 4.1.1 (see engine/README.md)"; exit 1; }
+MOUNTS=(-v "$GODOT_DIR:/src/godot:z" -v "$ROOT/out:/src/out:z" -v "$DKGL_PKG:/deko-pkg:ro,z" -v "$(cd "$SCONS_DIR" && pwd):/scons:ro,z")
+mkdir -p "$ROOT/out"
 ICON_ARG=""
 if [ -n "${ICON:-}" ]; then
   [ -f "$ICON" ] || { echo "icon not found: $ICON"; exit 1; }
   MOUNTS+=(-v "$(cd "$(dirname "$ICON")" && pwd)/$(basename "$ICON"):/icon.jpg:ro,z")
   ICON_ARG="--icon=/icon.jpg"
 fi
-mkdir -p "$ROOT/out"
-
 "$CONTAINER" run --rm "${MOUNTS[@]}" -w /src/godot -e DKGL_PKG=/deko-pkg -e DEVKITPRO=/opt/devkitpro \
   -e PYTHONPATH=/scons "$IMAGE" bash -c "
     set -e
