@@ -23,10 +23,17 @@ func _ready():
 func _menu_open() -> bool:
 	return menu != null and menu.panel != null and menu.panel.visible
 
+var eat_accept_release := false # set when a rescue in the main menu happened on an A press: its release must not press
+# the button just selected (Godot buttons act on release)
+
 func _input(event):
+	if eat_accept_release and event.is_action_released("ui_accept"):
+		eat_accept_release = false
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventJoypadButton and event.pressed and !_menu_open():
 		# After the game has handled it (it switches to controller mode on joypad buttons).
-		_ensure_focus.call_deferred()
+		_ensure_focus.call_deferred(event.is_action_pressed("ui_accept"))
 	if event is InputEventJoypadMotion and event.device == 0:
 		if event.axis == JOY_AXIS_LEFT_X:
 			stick.x = event.axis_value
@@ -64,7 +71,15 @@ func _process(delta):
 # Multiplayer has its own copies of these scripts (MP_...): there the game also misses the shotgun button now and then
 # (the turn starts while the screen is still coming back from a shot), and A did nothing for the rest of the turn.
 # There the button the game meant (its previousFocus) is taken first.
-func _ensure_focus():
+# In the main menu: nothing during the intro (the game selects Start itself when the intro ends; selecting the first
+# visible button of its list here picked EXIT, and releasing A then closed the game), the game's own choice first
+# (previousFocus: the screen's first button), and the A press that caused the rescue does not press that button.
+func _ensure_focus(on_accept := false):
+	var in_menu := false
+	for mm in _find_scripts("MenuManager.gd"):
+		if mm.viewing_intro:
+			return
+		in_menu = true
 	var cursors := _find_scripts("CursorManager.gd") + _find_scripts("MP_CursorManager.gd")
 	var active := cursors.any(func(c): return c.controller_active)
 	if !active and _refresh_found():
@@ -79,6 +94,12 @@ func _ensure_focus():
 	var f := get_viewport().gui_get_focus_owner()
 	if f != null and f.is_visible_in_tree():
 		return
+	if in_menu:
+		eat_accept_release = on_accept
+		for cm in _find_scripts("ControllerManager.gd"):
+			if _selectable(cm.previousFocus):
+				cm.previousFocus.grab_focus()
+				return
 	if _rescue_focus():
 		return
 	# The scene may have gained its controller scripts since they were looked up (multiplayer adds the players' nodes

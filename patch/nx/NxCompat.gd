@@ -4,7 +4,7 @@ extends Node
 # This maps the property onto something OpenGL does honour: Label3D.modulate alpha, or the alpha of the node's
 # StandardMaterial3D material_override (switched to alpha blending while faded).
 
-var tracked: Array = [] # [node, last_transparency, base_alpha, base_transparency_mode]
+var tracked: Array = [] # [node, last_transparency, base_alpha, base_transparency_mode, own material or null]
 # Lights: the game animates some lights' energy to 0 between effects (muzzle flash, masks, zippo...). In the OpenGL
 # renderer a visible light costs per-pixel shading even at energy 0, so those are hidden while dark (same picture).
 var lights: Array = [] # Light3D nodes
@@ -108,11 +108,11 @@ func _on_node_added(n: Node):
 		return
 	if n is Label3D:
 		n.set_meta("nx_fade", true)
-		tracked.append([n, -1.0, n.modulate.a, 0])
+		tracked.append([n, -1.0, n.modulate.a, 0, null])
 	elif n is GeometryInstance3D and n.material_override is StandardMaterial3D:
 		n.set_meta("nx_fade", true)
 		var m: StandardMaterial3D = n.material_override
-		tracked.append([n, -1.0, m.albedo_color.a, m.transparency])
+		tracked.append([n, -1.0, m.albedo_color.a, m.transparency, null])
 
 func _collect_materials(g: GeometryInstance3D):
 	var found := [g.material_override, g.material_overlay]
@@ -355,6 +355,17 @@ func _apply(n, t: float, e):
 	var m = n.material_override
 	if !(m is StandardMaterial3D):
 		return
+	# The node gets its own copy of the material the first time it fades (and again if the game gives it another one).
+	# The material is often shared: all 14 life symbols of the health counter use one, and the game flickers only the
+	# last life. Faded on the shared one, every life flickered, and a death mid-flicker left the shared material at
+	# alpha 0: after the revive (the game scene is reused) no life showed on the counter at all.
+	if m != e[4]:
+		if t <= 0.0 and e[4] == null:
+			return # not faded: nothing to change
+		m = m.duplicate()
+		e[2] = m.albedo_color.a
+		n.material_override = m
+		e[4] = m
 	# Switch to alpha blending once and keep it (changing it back and forth would recompile the shader).
 	if t > 0.0 and m.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
