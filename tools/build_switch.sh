@@ -14,7 +14,7 @@
 # usage: tools/build_switch.sh [version]       -> out/buckshot_roulette.nro
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${1:-1.0.0}"
+VERSION="${1:-1.0.1}"
 CONTAINER="${CONTAINER:-podman}"
 IMAGE="${IMAGE:-docker.io/devkitpro/devkita64}"
 DKGL_PKG="$(cd "${DKGL_PKG:-$ROOT/../deko-pkg}" && pwd)"

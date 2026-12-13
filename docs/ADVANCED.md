@@ -38,7 +38,7 @@ Switch build of Godot 4.1.1 that runs the game's own pack:
 The [builder website](https://holyjoey.github.io/buckshot-roulette-nx/) is the easy way. The same pack can be built
 with the scripts from the release (needs [Python 3](https://www.python.org/downloads/)):
 
-1. Download `BuckshotRouletteNX-1.0.0.zip` from the
+1. Download `BuckshotRouletteNX-1.0.1.zip` from the
    [latest release](https://github.com/HolyJoey/buckshot-roulette-nx/releases/latest) and extract it on your PC.
 2. Build the game pack from your Steam copy. This also puts the game's own icon on the Switch program.
    - Windows: run `build_pack.bat`. If the game is not in the default Steam folder, drag `Buckshot Roulette.exe` onto
@@ -204,7 +204,7 @@ You need:
 
 ```
 SCONS_DIR=<dir with the SCons package> tools/build_switch.sh   # out/buckshot_roulette.nro
-tools/package_release.sh                                       # dist/BuckshotRouletteNX-1.0.0.zip
+tools/package_release.sh                                       # dist/BuckshotRouletteNX-1.0.1.zip
 ```
 
 `SCONS_DIR`: the image has no SCons; unpack the SCons wheel from PyPI into a folder and pass it.
@@ -219,7 +219,7 @@ release NROs without `ICON`.
 cd godot
 set DKGL_PKG=<path to deko-pkg>
 py -3 -m SCons platform=switch target=template_release
-powershell -File ../tools/package_release.ps1               # dist/BuckshotRouletteNX-1.0.0.zip
+powershell -File ../tools/package_release.ps1               # dist/BuckshotRouletteNX-1.0.1.zip
 ```
 
 The pack tools (`make_switch_pck.py`, `make_nx_patch.py`, `pck_extract.py`) share `tools/pcklib.py`, which reads and

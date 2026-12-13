@@ -1,6 +1,6 @@
 ﻿# Builds dist/BuckshotRouletteNX-<version>.zip from the current build (no game files).
-# usage: powershell -File tools/package_release.ps1 [-Version 1.0.0]
-param([string]$Version = "1.0.0", [string]$Icon = "")
+# usage: powershell -File tools/package_release.ps1 [-Version 1.0.1]
+param([string]$Version = "1.0.1", [string]$Icon = "")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $elf = Join-Path $root "godot/bin/godot.switch.template_release.arm64.elf"

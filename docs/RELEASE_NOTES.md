@@ -1,3 +1,21 @@
+# Release notes v1.0.1
+
+A bug-fix update.
+
+## Fixes
+
+- Pressing A during the menu intro no longer closes the game.
+- Playing again after beating the dealer no longer shows a white table with no shells.
+- The life symbols no longer go missing after you die and continue, in normal mode and in double or nothing.
+
+## Updating
+
+Build a new zip on the [builder website](https://holyjoey.github.io/buckshot-roulette-nx/) and copy it to your SD card
+like before (or use the scripts in `BuckshotRouletteNX-1.0.1.zip`). "Preparing shaders" runs once more on the first
+start.
+
+If you were testing the fixes with `nx_patch.pck`, **delete** `sdmc:/switch/buckshot_roulette/nx_patch.pck`.
+
 # Release notes v1.0.0
 
 The first release of Buckshot Roulette NX: Buckshot Roulette running natively on the Nintendo Switch (homebrew), on

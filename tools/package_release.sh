@@ -4,7 +4,7 @@
 # usage: tools/package_release.sh [version]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${1:-1.0.0}"
+VERSION="${1:-1.0.1}"
 NAME="BuckshotRouletteNX-$VERSION"
 STAGE="$ROOT/dist/$NAME"
 NRO="$ROOT/out/buckshot_roulette.nro"
